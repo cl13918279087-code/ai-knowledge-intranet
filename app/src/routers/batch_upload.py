@@ -8,6 +8,7 @@ DELETE /api/docs/upload/jobs/{id} 取消任务
 import uuid, time as _time, os, shutil, sys, asyncio, traceback
 from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, UploadFile, File, HTTPException
+from routers.documents import _read_upload_bounded, _UploadTooLarge
 from fastapi.responses import JSONResponse
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -24,6 +25,8 @@ _jobs: dict[str, UploadJob] = {}
 
 MAX_FILES_PER_BATCH = 100
 MAX_FILE_SIZE = 50 * 1024 * 1024   # 50 MB
+# 单批次总字节上限：100 个 50MB 文件等于 5GB 常驻内存，必须再加一道总闸。
+MAX_BATCH_BYTES = int(os.environ.get("AIKB_MAX_BATCH_BYTES", str(200 * 1024 * 1024)))
 ALLOWED_EXTS = {
     ".pdf", ".doc", ".docx", ".txt", ".md",
     ".xlsx", ".xls", ".pptx",
@@ -153,13 +156,20 @@ async def batch_upload(
             rejected.append(fname)
             continue
         try:
-            content = await f.read()
+            # 分块读取并强制上限，避免单个超大文件把整个批次拖垮
+            content = await _read_upload_bounded(f)
+        except _UploadTooLarge:
+            rejected.append(f"{fname} (超过{MAX_FILE_SIZE // 1024 // 1024}MB)")
+            continue
         except Exception as e:
             print(f"[BatchUpload] read error {fname}: {e}")
             rejected.append(fname)
             continue
         if len(content) > MAX_FILE_SIZE:
             rejected.append(f"{fname} (超过{MAX_FILE_SIZE // 1024 // 1024}MB)")
+            continue
+        if sum(len(c) for _, c in collected) + len(content) > MAX_BATCH_BYTES:
+            rejected.append(f"{fname} (批次总量超过{MAX_BATCH_BYTES // 1024 // 1024}MB)")
             continue
         collected.append((fname, content))
 

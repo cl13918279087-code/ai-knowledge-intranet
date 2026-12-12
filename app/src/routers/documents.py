@@ -12,18 +12,38 @@ import threading
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from config import COLLECTION_NAME, DOCUMENTS_DIR, RUNTIME_DIR
+from config import COLLECTION_NAME, DOCUMENTS_DIR, RUNTIME_DIR, UPLOAD_DIR
 from schemas import (
     DocListItem, DocListResponse, DocumentUpdateRequest, DocumentUpdateResponse,
 )
 from qdrant_client import QdrantClient
 from schemas import get_qdrant_client
 from services.document import vectorize_document, delete_document_vectors
+import task_pool
 
 router = APIRouter(prefix="", tags=["文档"])
 
-UPLOAD_DIR = Path(__file__).parent.parent.parent / "uploads"
-UPLOAD_DIR.mkdir(exist_ok=True)
+# 上传大小上限。此前靠 `File(..., max_size=...)` 表达，但 FastAPI 不支持该参数，
+# 传了会被忽略 —— 也就是说 50MB 限制从来没有生效过。
+MAX_UPLOAD_BYTES = int(os.environ.get("AIKB_MAX_UPLOAD_BYTES", str(50 * 1024 * 1024)))
+_READ_CHUNK = 1024 * 1024
+
+
+class _UploadTooLarge(Exception):
+    def __init__(self, limit: int):
+        self.limit = limit
+
+
+async def _read_upload_bounded(file: UploadFile, limit: int = MAX_UPLOAD_BYTES) -> bytes:
+    """分块读取并强制大小上限，超限立刻中止，不会一直读到内存耗尽。"""
+    buf = bytearray()
+    while True:
+        chunk = await file.read(_READ_CHUNK)
+        if not chunk:
+            return bytes(buf)
+        buf.extend(chunk)
+        if len(buf) > limit:
+            raise _UploadTooLarge(limit)
 
 
 # ── 列表（分页，兼容前端 library 面板）─────────────────
@@ -345,7 +365,13 @@ async def upload_document(
 
     # ── 幂等检查：基于文件内容 SHA-256 识别重复上传 ──
     # 不能用内置 hash()：它按进程随机加盐，重启后 doc_id 全部变化。
-    content = await file.read()
+    try:
+        content = await _read_upload_bounded(file)
+    except _UploadTooLarge:
+        return JSONResponse(
+            status_code=413,
+            content={"detail": f"文件超过上限 {MAX_UPLOAD_BYTES // 1024 // 1024}MB"},
+        )
     file_size = len(content)
 
     # ── 内容嗅探：扩展名可伪造，必须校验魔数 ──
@@ -397,13 +423,21 @@ async def upload_document(
         owner = principal.username if principal else "system"
         granted = _grant_classification(classification, principal, hash_based_doc_id)
 
-        # 在锁内启动线程，保证同一 doc_id 不会同时启动两个向量化线程
-        t = threading.Thread(
-            target=_bg_vectorize,
-            args=(dest_path, hash_based_doc_id, file.filename, granted, owner),
-            daemon=True,
-        )
-        t.start()
+        # 在锁内提交到有界线程池，保证同一 doc_id 不会同时启动两个向量化任务
+        try:
+            task_pool.submit(
+                _bg_vectorize,
+                dest_path, hash_based_doc_id, file.filename, granted, owner,
+            )
+        except task_pool.QueueFull as exc:
+            _upload_status[hash_based_doc_id] = {
+                "status": "failed", "chunks": 0, "error": str(exc),
+            }
+            return JSONResponse(
+                status_code=503,
+                headers={"Retry-After": "30"},
+                content={"detail": "服务繁忙，请稍后重试"},
+            )
         return {
             "doc_id": hash_based_doc_id,
             "doc_title": file.filename,
@@ -424,8 +458,14 @@ async def upload_document(
 
     # 异步向量化（后台线程，不阻塞 worker）
     # doc_id 用 hash_based_doc_id，同一内容永远使用相同 doc_id（幂等 key）
-    t = threading.Thread(target=_bg_vectorize, args=(dest_path, hash_based_doc_id, file.filename), daemon=True)
-    t.start()
+    try:
+        task_pool.submit(_bg_vectorize, dest_path, hash_based_doc_id, file.filename)
+    except task_pool.QueueFull:
+        return JSONResponse(
+            status_code=503,
+            headers={"Retry-After": "30"},
+            content={"detail": "服务繁忙，请稍后重试"},
+        )
 
     # 立即返回，前端轮询状态
     return {

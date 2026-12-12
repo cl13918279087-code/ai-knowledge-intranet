@@ -61,7 +61,8 @@ jobs:
           AIKB_ADMIN_PASSWORD: ci-only-not-a-real-secret
         run: |
           python -m pytest tests/test_paths.py tests/test_config.py tests/test_security.py \
-            tests/test_password.py tests/test_token_revocation.py tests/test_contract.py -v
+            tests/test_password.py tests/test_token_revocation.py tests/test_contract.py \
+            tests/test_upload_limits.py -v
 
       - name: Fail-closed regression (anonymous must be rejected)
         working-directory: app
