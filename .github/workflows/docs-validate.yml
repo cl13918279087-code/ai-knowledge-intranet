@@ -10,10 +10,18 @@ on:
 permissions:
   contents: read
 
+# 同一分支只保留最新一次校验：文档检查结果对旧提交没有意义，
+# 新提交进来就取消旧的，省 runner 也省等待。
+concurrency:
+  group: docs-validate-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   validate:
     name: validate (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # 文档检查是纯静态扫描，正常 30 秒内结束；卡住说明有死循环或网络挂起
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
