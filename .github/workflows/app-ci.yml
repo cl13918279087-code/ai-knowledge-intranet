@@ -5,10 +5,14 @@ on:
     branches: [master]
     paths:
       - "app/**"
+      - "tools/**"            # 根目录工具脚本由 app-ci 调用，改它们必须重跑
+      - ".secrets-allowlist"  # 豁免清单变更直接影响敏感信息扫描结果
       - ".github/workflows/app-ci.yml"
   pull_request:
     paths:
       - "app/**"
+      - "tools/**"
+      - ".secrets-allowlist"
       - ".github/workflows/app-ci.yml"
 
 permissions:
