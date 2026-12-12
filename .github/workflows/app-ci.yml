@@ -77,6 +77,10 @@ jobs:
           PYTHONIOENCODING: utf-8
         run: python tools/export_openapi.py --check
 
+      - name: Secret scan (working tree)
+        working-directory: app
+        run: python ../tools/scan_secrets.py --tree
+
       - name: Frontend XSS scan (unescaped innerHTML)
         working-directory: app
         run: python tools/check_frontend_xss.py
