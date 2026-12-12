@@ -189,7 +189,7 @@ class TestDocumentParsing:
 
         save_report(report, "TC_DP_101_results.json")
 
-        log(f"\n📊 TC-DP-101 结果汇总:")
+        log("\n📊 TC-DP-101 结果汇总:")
         log(f"   抽样数: {len(results)}")
         log(f"   成功率: {success_rate:.2f}% (目标≥90%)")
         log(f"   平均分: {avg_score:.2f} (目标≥75)")
@@ -217,11 +217,11 @@ class TestDocumentParsing:
 
         log(f"开始解析 {total} 个PDF文件...")
 
-        for i, pdf_name in enumerate(tqdm(all_pdfs, desc="解析进度"), 1):
+        for i, pdf_name in enumerate(tqdm(all_pdfs, desc="解析进度"), 1):  # noqa: B007
             filepath = os.path.join(pdf_dir, pdf_name)
             try:
                 doc = fitz.open(filepath)
-                text = doc[0].get_text()
+                text = doc[0].get_text()  # noqa: F841
                 doc.close()
                 success += 1
             except Exception as e:
@@ -246,7 +246,7 @@ class TestDocumentParsing:
 
         save_report(report, "TC_DP_102_results.json")
 
-        log(f"\n📊 TC-DP-102 结果汇总:")
+        log("\n📊 TC-DP-102 结果汇总:")
         log(f"   总数: {total}")
         log(f"   成功: {success}")
         log(f"   失败: {failed}")
@@ -318,12 +318,12 @@ class TestDocumentParsing:
 
         save_report(report, "TC_DP_103_results.json")
 
-        log(f"\n📊 TC-DP-103 结果汇总:")
+        log("\n📊 TC-DP-103 结果汇总:")
         log(f"   测试样本: {len(test_pdfs)}个PDF, 共{total_pages}页")
         log(f"   总耗时: {total_time:.2f}秒")
         log(f"   平均速度: {avg_pages_per_sec:.2f}页/秒")
         log(f"   第一阶段目标: ≥{phase1_target}页/秒")
-        log(f"   最终目标: ≥10页/秒")
+        log("   最终目标: ≥10页/秒")
         log(f"   第一阶段通过: {report['passed']}")
 
         return report
@@ -548,10 +548,10 @@ class TestSearch:
 
             save_report(report, "TC_SE_101_results.json")
 
-            log(f"\n📊 TC-SE-101 结果汇总:")
+            log("\n📊 TC-SE-101 结果汇总:")
             log(f"   Query数量: {len(QUERIES)}")
             log(f"   平均相似度: {avg_overall:.4f}")
-            log(f"   ⚠️ 注意: 需人工标注计算真实相关性")
+            log("   ⚠️ 注意: 需人工标注计算真实相关性")
 
             return report
 

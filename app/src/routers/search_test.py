@@ -1,7 +1,7 @@
 """Temporary test router"""
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
-import asyncio, json
+import asyncio
 
 router = APIRouter(prefix="", tags=["测试"])
 

@@ -17,7 +17,6 @@ import requests
 import time
 import threading
 import statistics
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import List, Dict, Any
 
 # ─────────────────────────────────────────────
@@ -131,7 +130,7 @@ def run_concurrent_test(concurrency: int, total_requests: int) -> Dict[str, Any]
     def worker():
         nonlocal errors, successes, request_id
         queries = TEST_QUERIES * ((total_requests // concurrency) // len(TEST_QUERIES) + 1)
-        for i in range(total_requests // concurrency):
+        for i in range(total_requests // concurrency):  # noqa: B007
             qid = request_id % len(TEST_QUERIES)
             request_id += 1
             result = single_search(worker_id=threading.current_thread().name, query=queries[qid])
@@ -183,7 +182,7 @@ def run_concurrent_test(concurrency: int, total_requests: int) -> Dict[str, Any]
 
     print(f"\n  ✅ 成功: {successes} | ❌ 失败: {errors} | 成功率: {stats['success_rate']}")
     print(f"  总耗时: {stats['wall_time_ms']:.0f} ms | QPS: {stats['rps']}")
-    print(f"\n  响应延迟 (ms)：")
+    print("\n  响应延迟 (ms)：")
     print(f"    最小   = {stats['latency_min_ms']:.2f}")
     print(f"    平均   = {stats['latency_avg_ms']:.2f}")
     print(f"    标准差 = {stats['latency_std_ms']:.2f}")

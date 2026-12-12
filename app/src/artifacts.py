@@ -21,7 +21,7 @@ def owner_prefix() -> str:
         principal = current_principal()
         if principal is not None and getattr(principal, "username", None):
             return str(principal.username)
-    except Exception:  # pragma: no cover - 审计/认证模块缺失时不能影响生成
+    except Exception:  # pragma: no cover - 审计/认证模块缺失时不能影响生成  # noqa: S110
         pass
     return "system"
 

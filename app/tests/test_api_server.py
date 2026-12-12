@@ -12,8 +12,7 @@ AI知识库 API接口测试
 import pytest
 import sys
 import os
-from unittest.mock import Mock, patch, MagicMock
-import numpy as np
+from unittest.mock import patch, MagicMock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 

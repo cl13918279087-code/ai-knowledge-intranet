@@ -1,7 +1,6 @@
 """生成物归属：无主文件收紧为仅管理员，且不允许路径穿越。"""
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 

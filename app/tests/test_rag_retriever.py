@@ -84,7 +84,7 @@ class TestRRFFusion:
         """TC-RRF-006：同一文档同时出现在dense和sparse列表，得分最高"""
         hit1 = Mock(id="doc_001", score=0.9)
         hit2 = Mock(id="doc_002", score=0.85)
-        hit3 = Mock(id="doc_003", score=0.8)
+        hit3 = Mock(id="doc_003", score=0.8)  # noqa: F841
 
         # sparse 全用 dict 格式
         sparse_hit1 = {"id": "doc_001", "score": 5.0, "text": "内容A"}

@@ -4,24 +4,17 @@ AI知识库 - 语义检索API服务 v0.4.0
 FastAPI + 混合检索 + RAG生成 + 原文溯源
 端口：8080
 """
-from fastapi import FastAPI, HTTPException, Query, UploadFile, File, Depends, BackgroundTasks
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse, JSONResponse
-from pydantic import BaseModel, Field
-from typing import Optional, List, Dict
-from datetime import datetime
-import asyncio
 import os
 import sys
-import time as time_module
 
 # 添加项目路径
 sys.path.insert(0, os.path.dirname(__file__))
 
 # ============ 中心化配置（避免重复定义）============
 from config import (
-    QDRANT_URL, COLLECTION_NAME, EMBEDDING_MODEL, LLM_MODEL,
-    TOP_K, DEFAULT_TOP_K, BM25_TOP_K, RRF_K, OLLAMA_HOST, RUNTIME_DIR,
+    OLLAMA_HOST,
 )
 
 # ============ 代理修正（仅在不符预期时补一致值，不覆盖用户配置）============
@@ -32,7 +25,6 @@ os.environ.setdefault('OLLAMA_HOST', OLLAMA_HOST)
 
 # ============ Ollama HTTP辅助函数（绕过Python SDK的连接问题）============
 OLLAMA_API_BASE = OLLAMA_HOST
-import requests as _requests
 def _ollama_generate(model: str, prompt: str, **kwargs):
     """直接用urllib调用ollama API，避免requests在特定环境下的超时问题"""
     import json as _json
@@ -46,13 +38,13 @@ def _ollama_generate(model: str, prompt: str, **kwargs):
         options["temperature"] = 0.3
     payload = {"model": model, "prompt": prompt, "options": options, "stream": False}
     data = _json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
+    req = urllib.request.Request(  # noqa: S310
         f"{OLLAMA_API_BASE}/api/generate",
         data=data,
         headers={"Content-Type": "application/json"},
         method="POST"
     )
-    with urllib.request.urlopen(req, timeout=600) as resp:
+    with urllib.request.urlopen(req, timeout=600) as resp:  # noqa: S310
         result = _json.loads(resp.read().decode("utf-8"))
     # gemma4 将内容输出到 thinking 字段（而非 response），需做兼容
     if not result.get("response") and result.get("thinking"):
@@ -63,15 +55,13 @@ def _ollama_generate(model: str, prompt: str, **kwargs):
 
 # ============ 错误处理 & 限流 & 认证模块 ============
 from errors import (
-    ErrorCode, ErrorResponse, APIError, api_error_handler,
-    generic_exception_handler, DegradedMode
+    APIError, api_error_handler
 )
-from middleware import RateLimitMiddleware, rate_limiter
+from middleware import RateLimitMiddleware
 
 # Auth模块（必需，缺失即拒绝启动：绝不降级为匿名）
 try:
-    from auth import create_auth_router, get_current_user, TokenData, AuthConfig, user_store
-    from permissions import require_permission, log_action
+    from auth import create_auth_router
     _AUTH_AVAILABLE = True
 except Exception as exc:  # pragma: no cover
     raise RuntimeError(
@@ -137,13 +127,13 @@ def _ollama_request_sync(payload: dict):
     payload = dict(payload)
     payload["options"] = options
     data = _json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
+    req = urllib.request.Request(  # noqa: S310
         f"{OLLAMA_API_BASE}/api/generate",
         data=data,
         headers={"Content-Type": "application/json"},
         method="POST"
     )
-    with urllib.request.urlopen(req, timeout=600) as resp:
+    with urllib.request.urlopen(req, timeout=600) as resp:  # noqa: S310
         result = _json.loads(resp.read().decode("utf-8"))
     if not result.get("response") and result.get("thinking"):
         result["response"] = result.pop("thinking")
@@ -160,13 +150,13 @@ def _ollama_request_stream(payload: dict):
     payload = dict(payload)
     payload["options"] = options
     data = _json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
+    req = urllib.request.Request(  # noqa: S310
         f"{OLLAMA_API_BASE}/api/generate",
         data=data,
         headers={"Content-Type": "application/json"},
         method="POST"
     )
-    with urllib.request.urlopen(req, timeout=600) as resp:
+    with urllib.request.urlopen(req, timeout=600) as resp:  # noqa: S310
         for line in resp:
             line = line.decode("utf-8").strip()
             if line:
@@ -175,7 +165,7 @@ def _ollama_request_stream(payload: dict):
                     if not chunk.get("response") and chunk.get("thinking"):
                         chunk["response"] = chunk.pop("thinking")
                     yield chunk
-                except Exception:
+                except Exception:  # noqa: S110
                     pass
 
 

@@ -3,13 +3,11 @@ TTS / 播客生成器 - 基于 macOS say（100% 本地，无网络依赖）
 将文本转化为语音音频（MP3），支持双人对话播客风格
 """
 import asyncio
-import io
 import json
 import os
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
-import config
 from config import OLLAMA_HOST, TTS_OUTPUT_DIR
 TTS_DIR = str(TTS_OUTPUT_DIR)
 OLLAMA_API_BASE = OLLAMA_HOST
@@ -18,13 +16,10 @@ import re
 import shutil
 import subprocess
 import tempfile
-import urllib.parse
-import urllib.request
-import urllib.error
 import edge_tts
 from datetime import datetime
 from pathlib import Path
-from typing import List, Dict, Optional, Tuple
+from typing import List, Dict, Tuple
 
 # ── 平台能力探测 ─────────────────────────────────────────────────────
 # 主路径是 edge-tts（纯 Python，三平台一致）。macOS 的 `say` 只是离线兜底，
@@ -272,7 +267,7 @@ def _say_to_mp3(text: str, voice: str, output_path: str,
         )
         if os.path.exists(output_path):
             return output_path
-    except Exception:
+    except Exception:  # noqa: S110
         pass
 
     # Fallback: macOS say (AIFF -> MP3)
@@ -296,7 +291,7 @@ def _say_to_mp3(text: str, voice: str, output_path: str,
                 os.remove(aiff_path)
             if r2.returncode == 0:
                 return output_path
-    except Exception:
+    except Exception:  # noqa: S110
         pass
     return None
 
@@ -376,7 +371,7 @@ class TTSRenderer:
             result = _say_to_mp3(clean, resolved_voice, tmp_path,
                                  self.rate, self.pitch)
             if result is None:
-                raise RuntimeError(f"TTS 合成失败")
+                raise RuntimeError("TTS 合成失败")
             with open(tmp_path, "rb") as f:
                 return f.read()
         finally:
@@ -414,7 +409,7 @@ class TTSRenderer:
 
         def mk_voice(text, voice, out_path):
             code = f"import asyncio,edge_tts; asyncio.run(edge_tts.Communicate({repr(text)},{repr(voice)}).save({repr(out_path)}))"
-            r = subprocess.run([PYTHON_BIN, "-c", code], capture_output=True, timeout=30)
+            r = subprocess.run([PYTHON_BIN, "-c", code], capture_output=True, timeout=30)  # noqa: F841
             return os.path.exists(out_path)
 
         # Generate each segment as mono MP3
@@ -458,7 +453,7 @@ class TTSRenderer:
                 if is_host else
                 f"volume={vol},pan=stereo|c0=c0|c1=c0"
             )
-            r = subprocess.run([
+            r = subprocess.run([  # noqa: F841
                 "ffmpeg", "-y", "-i", mp3,
                 "-af", filter_str,
                 "-ar", "48000", "-ac", "2", wav
@@ -551,7 +546,7 @@ class TTSRenderer:
 
         for i, para in enumerate(paragraphs[:num_turns * 2]):
             role = role_cycle[i % len(role_cycle)]
-            speaker = host_name if role == "host" else guest_name
+            speaker = host_name if role == "host" else guest_name  # noqa: F841
 
             text = para.strip()
             if len(text) > 300:
@@ -579,7 +574,7 @@ class TTSRenderer:
         Uses LLM to generate a genuine debate-style dialogue with deep discussion.
         Fallback: structured template-based script if LLM fails.
         """
-        import urllib.request, urllib.error
+        import urllib.error
 
         # ── Stage 1: generate debate outline ─────────────────────
         outline_prompt = f"""你是一个专业金融科技研究员。请根据以下内容，找出3个最具争议性的话题点。
@@ -599,14 +594,14 @@ class TTSRenderer:
             "prompt": outline_prompt,
             "options": {"temperature": 0.8}
         }).encode()
-        req = urllib.request.Request(
+        req = urllib.request.Request(  # noqa: S310
             OLLAMA_API_BASE + "/api/generate",
             data=outline_payload,
             headers={"Content-Type": "application/json"}
         )
 
         angles = None
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with urllib.request.urlopen(req, timeout=60) as r:  # noqa: S310
             body = r.read().decode()
             parts = []
             for line in body.split("\n"):
@@ -615,7 +610,7 @@ class TTSRenderer:
                         p = json.loads(line).get("response", "")
                         if p:
                             parts.append(p)
-                    except Exception:
+                    except Exception:  # noqa: S110
                         pass
             raw_outline = "".join(parts).strip()
 
@@ -667,13 +662,13 @@ class TTSRenderer:
             "prompt": dialogue_prompt,
             "options": {"temperature": 0.85}
         }).encode()
-        req2 = urllib.request.Request(
+        req2 = urllib.request.Request(  # noqa: S310
             OLLAMA_API_BASE + "/api/generate",
             data=dialogue_payload,
             headers={"Content-Type": "application/json"}
         )
 
-        with urllib.request.urlopen(req2, timeout=120) as r:
+        with urllib.request.urlopen(req2, timeout=120) as r:  # noqa: S310
             body = r.read().decode()
             parts = []
             for line in body.split("\n"):
@@ -682,7 +677,7 @@ class TTSRenderer:
                         p = json.loads(line).get("response", "")
                         if p:
                             parts.append(p)
-                    except Exception:
+                    except Exception:  # noqa: S110
                         pass
             raw = "".join(parts).strip()
 
@@ -691,7 +686,7 @@ class TTSRenderer:
         if m:
             try:
                 script = json.loads(m.group(0))
-            except Exception:
+            except Exception:  # noqa: S110
                 pass
 
         # Fallback: iterative parse
@@ -704,7 +699,7 @@ class TTSRenderer:
                             if isinstance(data, list) and len(data) >= 6:
                                 script = data
                                 break
-                        except Exception:
+                        except Exception:  # noqa: S110
                             pass
                     if script:
                         break
@@ -727,7 +722,7 @@ class TTSRenderer:
                          host_name: str, guest_name: str,
                          num_turns: int) -> List[Dict]:
         """Structured fallback when LLM fails"""
-        import urllib.request, urllib.error
+        import urllib.error
 
         prompt = f"""根据以下内容，设计一段{min(num_turns, 6)}轮深度对话。
 
@@ -752,12 +747,12 @@ class TTSRenderer:
             "prompt": prompt,
             "options": {"temperature": 0.7}
         }).encode()
-        req = urllib.request.Request(
+        req = urllib.request.Request(  # noqa: S310
             OLLAMA_API_BASE + "/api/generate",
             data=payload,
             headers={"Content-Type": "application/json"}
         )
-        with urllib.request.urlopen(req, timeout=90) as r:
+        with urllib.request.urlopen(req, timeout=90) as r:  # noqa: S310
             body = r.read().decode()
             parts = []
             for line in body.split("\n"):
@@ -766,7 +761,7 @@ class TTSRenderer:
                         p = json.loads(line).get("response", "")
                         if p:
                             parts.append(p)
-                    except Exception:
+                    except Exception:  # noqa: S110
                         pass
             raw = "".join(parts).strip()
 
@@ -775,7 +770,7 @@ class TTSRenderer:
         if m:
             try:
                 script = json.loads(m.group(0))
-            except Exception:
+            except Exception:  # noqa: S110
                 pass
 
         if not script:
@@ -787,7 +782,7 @@ class TTSRenderer:
                             if isinstance(data, list) and len(data) >= 4:
                                 script = data
                                 break
-                        except Exception:
+                        except Exception:  # noqa: S110
                             pass
                     if script:
                         break

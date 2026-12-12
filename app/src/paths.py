@@ -151,7 +151,7 @@ def safe_filename(name: str, fallback: str = "untitled", max_bytes: int = _MAX_N
     candidate = f"{stem}.{ext}" if ext else stem
     encoded = candidate.encode("utf-8")
     if len(encoded) > max_bytes:
-        digest = hashlib.sha1(original.encode("utf-8")).hexdigest()[:8]
+        digest = hashlib.sha1(original.encode("utf-8")).hexdigest()[:8]  # noqa: S324
         keep_bytes = max_bytes - len(digest) - len(ext.encode("utf-8")) - 2
         trimmed = stem.encode("utf-8")[: max(keep_bytes, 1)].decode("utf-8", "ignore")
         candidate = f"{trimmed}-{digest}.{ext}" if ext else f"{trimmed}-{digest}"

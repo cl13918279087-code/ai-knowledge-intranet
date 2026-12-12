@@ -2,19 +2,16 @@
 services/document.py — 文档管理服务
 文档上传、向量化、列表、删除
 """
-import hashlib
 import logging
-import os
-import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from config import QDRANT_URL, COLLECTION_NAME, EMBEDDING_MODEL, CHUNK_SIZE, CHUNK_OVERLAP
+from config import QDRANT_URL, COLLECTION_NAME
 
 from qdrant_client import QdrantClient
 from qdrant_client.http import models
-from vectorizer import extract_text, vectorize_file
+from vectorizer import vectorize_file
 
 logger = logging.getLogger("document_service")
 
@@ -74,7 +71,7 @@ def update_document_vectorized(file_path: Path) -> dict:
     """删除旧向量 + 重新向量化"""
     client = QdrantClient(url=QDRANT_URL)
     source = file_path.name
-    payload = {"source": source}
+    payload = {"source": source}  # noqa: F841
 
     # 查找现有记录
     results, _ = client.scroll(

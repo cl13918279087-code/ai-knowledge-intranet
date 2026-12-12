@@ -1,0 +1,35 @@
+# ruff 配置集中在这里，CI 与本地用同一份规则。
+# 选择集刻意保守：先保证安全类规则（S）与真实缺陷类规则生效，
+# 风格类规则（E501/COM812 等）暂不开启，避免一次引入上千条噪声。
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+extend-exclude = [".venv", ".venv-port", "__pycache__", "frontend"]
+
+[tool.ruff.lint]
+select = [
+    "F",   # pyflakes：未使用变量/导入、重复定义
+    "E9",  # 语法类
+    "S",   # bandit 安全规则
+    "B",   # bugbear：可疑写法
+]
+ignore = [
+    "S101",   # 测试里的 assert 是正常的
+    "S603",   # subprocess 调用是产品功能（TTS/ffmpeg），不是缺陷
+    "S607",   # 同上，允许按 PATH 查找可执行文件
+    "S311",   # 非密码学随机数（任务 id、抽样）
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S105", "S106", "S108"]  # 测试中的假口令、假密钥、临时目录
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+warn_unused_ignores = false
+# 先只查本次整改新增/大改的模块，历史模块逐步纳入
+files = [
+    "src/security_policy.py",
+    "src/task_pool.py",
+    "src/artifacts.py",
+]

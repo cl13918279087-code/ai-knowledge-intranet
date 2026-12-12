@@ -5,7 +5,7 @@ routers/search.py — 语义检索 / 问答 / 原文溯源
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from datetime import datetime
-import json, re, asyncio
+import json, asyncio
 
 import sys
 from pathlib import Path
@@ -20,8 +20,7 @@ from services.retrieval import (
 from schemas import (
     SearchRequest, SearchResponse, QARequest,
     TraceRequest, SourceTraceResponse, SourceTrace,
-    get_qdrant_client, get_embedding_model,
-    sanitize_prompt_input, ollama_generate, ollama_generate_stream,
+    get_qdrant_client, sanitize_prompt_input, ollama_generate, ollama_generate_stream,
 )
 from config import COLLECTION_NAME
 
@@ -91,7 +90,7 @@ async def search_docs(request: SearchRequest):
             timestamp=datetime.now().isoformat()
         )
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"检索失败: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"检索失败: {str(e)}")  # noqa: B904
 
 
 @router.post("/api/qa")
@@ -115,7 +114,7 @@ async def question_answer(request: QARequest):
             timestamp=datetime.now().isoformat()
         )
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"问答处理失败: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"问答处理失败: {str(e)}")  # noqa: B904
 
 
 @router.post("/api/qa/stream")
@@ -137,7 +136,7 @@ async def qa_stream(request: QARequest):
             try:
                 sources_json = json.dumps(sources_data, ensure_ascii=False)
                 yield f"event: sources\ndata: {sources_json}\n\n"
-            except Exception:
+            except Exception:  # noqa: S110
                 pass
 
             # 构建 prompt + LLM 生成
@@ -228,4 +227,4 @@ async def trace_source(request: TraceRequest):
             timestamp=datetime.now().isoformat()
         )
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"溯源失败: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"溯源失败: {str(e)}")  # noqa: B904

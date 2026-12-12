@@ -10,7 +10,7 @@ from config import TOP_K, TTS_OUTPUT_DIR
 
 from services.retrieval import build_context
 from content_gen.ppt_generator import PPTRenderer
-from content_gen.infographic_generator import InfographicRenderer, generate_infographic
+from content_gen.infographic_generator import generate_infographic
 from content_gen.tts_generator import (
     generate_tts,
     generate_subtitle_vtt,
@@ -42,7 +42,6 @@ def create_ppt(query: str, title: str = None, top_k: int = TOP_K,
     if not context or len(context.strip()) < 50:
         return {"error": "检索内容过少，无法生成 PPT，请更换查询词"}
 
-    from content_gen.ppt_generator import PPTRenderer
     renderer = PPTRenderer(theme_name=theme)
 
     try:

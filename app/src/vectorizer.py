@@ -5,13 +5,12 @@ vectorizer.py — 多格式文档向量化模块
 ⚠️ DOCUMENTS_DIR / CHUNK_SIZE / CHUNK_OVERLAP / COLLECTION_NAME
     统一从 config 导入，避免重复定义
 """
-import os
 import re
 import hashlib
 import logging
 import sys
 from pathlib import Path
-from typing import List, Tuple, Optional
+from typing import List, Tuple
 
 sys.path.insert(0, str(Path(__file__).parent))
 from config import DOCUMENTS_DIR, COLLECTION_NAME, CHUNK_SIZE, CHUNK_OVERLAP
@@ -88,9 +87,9 @@ def extract_text_from_xlsx(path: Path) -> str:
         try:
             with zipfile.ZipFile(path) as z:
                 with z.open("xl/worksheets/sheet1.xml") as f:
-                    tree = ET.parse(f)
+                    tree = ET.parse(f)  # noqa: S314
                     root = tree.getroot()
-                    ns = {"x": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+                    ns = {"x": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}  # noqa: F841
                     texts = []
                     for elem in root.iter("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}t"):
                         if elem.text and elem.text.strip():
@@ -103,7 +102,6 @@ def extract_text_from_xlsx(path: Path) -> str:
 def extract_text_from_pptx(path: Path) -> str:
     """python-pptx 提取 PPT 文本"""
     from pptx import Presentation
-    from pptx.util import Inches, Pt
     prs = Presentation(path)
     parts = []
     for i, slide in enumerate(prs.slides, 1):
@@ -310,7 +308,7 @@ def vectorize_file(filename: str, original_name: str = None, classification: str
 
     points_batch = []
     for i, chunk in enumerate(chunks):
-        chunk_hash = hashlib.md5(f"{filename}_{i}_{chunk[:80]}".encode()).hexdigest()
+        chunk_hash = hashlib.md5(f"{filename}_{i}_{chunk[:80]}".encode()).hexdigest()  # noqa: S324
         point = PointStruct(
             id=chunk_hash,
             vector=embed_model.encode(chunk).tolist(),

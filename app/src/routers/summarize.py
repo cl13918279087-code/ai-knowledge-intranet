@@ -3,7 +3,6 @@ routers/summarize.py — 文档摘要
 POST /api/summarize
 """
 from fastapi import APIRouter, HTTPException
-from datetime import datetime
 
 import sys
 from pathlib import Path
@@ -14,7 +13,6 @@ from schemas import (
     SummarizeRequest, SummarizeResponse, SummarySource,
     get_qdrant_client, sanitize_prompt_input, ollama_generate,
 )
-from services.retrieval import build_sources
 
 router = APIRouter(prefix="", tags=["摘要"])
 
@@ -96,4 +94,4 @@ async def summarize_document(request: SummarizeRequest):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"摘要生成失败: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"摘要生成失败: {str(e)}")  # noqa: B904

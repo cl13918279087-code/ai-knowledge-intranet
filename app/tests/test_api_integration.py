@@ -18,7 +18,7 @@ def wait_for_service(max_wait=30):
             r = requests.get(f"{BASE_URL}/api/health", timeout=5)
             if r.status_code == 200:
                 return True
-        except:
+        except:  # noqa: S110
             pass
         time.sleep(1)
     return False

@@ -52,7 +52,7 @@ CHARS_PER_SECOND = float(os.environ.get("AIKB_CHARS_PER_SECOND", "5.0"))
 
 # ============ API 服务 ============
 API_PORT = int(os.environ.get("API_PORT", "8081"))
-API_HOST = os.environ.get("API_HOST", "0.0.0.0")
+API_HOST = os.environ.get("API_HOST", "0.0.0.0")  # noqa: S104
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
 
 # ============ 平台信息 ============

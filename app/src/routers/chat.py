@@ -4,7 +4,7 @@ POST /api/chat  ·  POST /api/chat/stream
 """
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
-import json, uuid, time as _time
+import json, uuid
 
 import sys
 from pathlib import Path
@@ -13,8 +13,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from config import LLM_MODEL
 from schemas import (
     ChatRequest, ChatResponse, ChatMessage, ChatSource,
-    get_qdrant_client, embedding_model, get_embedding_model,
-    semantic_search, bm25_search, hybrid_search,
+    get_qdrant_client, semantic_search, bm25_search, hybrid_search,
     _get_or_create_session, _append_message,
     OutputFormatter, ollama_generate,
 )
@@ -52,7 +51,7 @@ async def chat_session(request: ChatRequest):
                 results = hybrid_search(request.query, request.top_k)
 
             for item in results[:request.top_k]:
-                payload = item.payload or {}
+                payload = item.payload or {}  # noqa: F841
                 doc_title = getattr(item, "payload", {}).get("source", "未知文档") if hasattr(item, "payload") else item.get("payload", {}).get("source", "未知文档")
                 if doc_title in seen_titles:
                     continue
@@ -86,7 +85,7 @@ async def chat_session(request: ChatRequest):
             hist_sec = f"\n\n【对话历史】\n{history_text}" if history_text else ""
             prompt = f"你是一个专业的知识库问答助手。请根据参考材料和对话历史回答。\n\n【对话历史】\n{history_text if history_text else '（无历史记录）'}\n\n【参考资料】\n{context_text}\n\n要求：1.结合参考资料回答 2.用中文 3.引用来源[来源：文档标题]"
         else:
-            hist_sec = f"\n\n【对话历史】\n{history_text}" if history_text else ""
+            hist_sec = f"\n\n【对话历史】\n{history_text}" if history_text else ""  # noqa: F841
             prompt = f"你是一个专业的AI助手。请根据对话历史回答。\n\n【对话历史】\n{history_text if history_text else '（无历史记录）'}\n\n【用户问题】\n{request.query}\n\n要求：用中文回答"
 
         response = ollama_generate(
@@ -115,7 +114,7 @@ async def chat_session(request: ChatRequest):
             metadata=meta
         )
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"对话失败: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"对话失败: {str(e)}")  # noqa: B904
 
 
 @router.post("/api/chat/stream")
@@ -149,7 +148,7 @@ def chat_stream(request: ChatRequest):
                     results = hybrid_search(request.query, request.top_k)
 
                 for item in results[:request.top_k]:
-                    payload = item.payload or {}
+                    payload = item.payload or {}  # noqa: F841
                     doc_title = getattr(item, "payload", {}).get("source", "未知文档") if hasattr(item, "payload") else item.get("payload", {}).get("source", "未知文档")
                     if doc_title in seen_titles:
                         continue

@@ -8,16 +8,13 @@ AI知识库 - 限流中间件 v0.4.0
 import time
 import asyncio
 import hashlib
-from typing import Dict, Optional, Callable, Tuple
+from typing import Dict, Callable, Tuple
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime
-from functools import wraps
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import JSONResponse
 
-from errors import ErrorCode, ErrorResponse, RateLimitedError
+from errors import ErrorCode, ErrorResponse
 
 
 # ============ 限流配置 ============

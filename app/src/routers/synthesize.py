@@ -13,8 +13,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from config import LLM_MODEL
 from schemas import (
     SynthesizeRequest, SynthesizeResponse, SynthesizeSource,
-    get_qdrant_client, embedding_model, get_embedding_model,
-    semantic_search, bm25_search, hybrid_search,
+    get_qdrant_client, semantic_search, bm25_search, hybrid_search,
     ollama_generate, ollama_generate_stream,
 )
 from services.retrieval import filter_noisy_lines
@@ -142,23 +141,23 @@ def synthesize_documents(request: SynthesizeRequest):
                 async for chunk in stream:
                     now = _time.time()
                     if now - last_heartbeat > 15:
-                        yield f": heartbeat\n\n"
+                        yield ": heartbeat\n\n"
                         last_heartbeat = now
                     token = chunk.get("response", "")
                     if token:
                         yield f"event: token\ndata: {token}\n\n"
                     if chunk.get("done"):
                         break
-                yield f": heartbeat\n\n"
-            except Exception as e:
+                yield ": heartbeat\n\n"
+            except Exception:
                 import traceback
                 traceback.print_exc()
-                yield f"event: error\ndata: 流式生成失败，请稍后重试\n\n"
-            yield f"event: done\ndata: done\n\n"
+                yield "event: error\ndata: 流式生成失败，请稍后重试\n\n"
+            yield "event: done\ndata: done\n\n"
 
         return StreamingResponse(generate(), media_type="text/event-stream")
 
-    except Exception as e:
+    except Exception:
         import traceback; traceback.print_exc()
         return JSONResponse(status_code=500, content={"detail": "文档合成失败，请稍后重试"})
 
@@ -194,4 +193,4 @@ def synthesize_sync(request: SynthesizeRequest):
             metadata={"query": request.query, "mode": request.mode}
         )
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"文档合成失败: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"文档合成失败: {str(e)}")  # noqa: B904

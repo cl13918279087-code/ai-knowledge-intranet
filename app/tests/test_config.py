@@ -10,7 +10,6 @@ import re
 import sys
 from pathlib import Path
 
-import pytest
 
 APP_DIR = Path(__file__).resolve().parent.parent
 SRC_DIR = APP_DIR / "src"

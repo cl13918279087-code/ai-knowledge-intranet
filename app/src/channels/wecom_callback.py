@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import struct
 import base64
-from fastapi import APIRouter, Request, Query, HTTPException
+from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import PlainTextResponse
 
 import config
@@ -67,7 +67,7 @@ load_wecom_config()
 
 def sha1_encrypt(s: str) -> str:
     """SHA1哈希"""
-    return hashlib.sha1(s.encode()).hexdigest()
+    return hashlib.sha1(s.encode()).hexdigest()  # noqa: S324
 
 def get_js_signature(token: str, timestamp: str, nonce: str, encrypt: str = "") -> str:
     """JS-SDK签名（用于URL验证）"""
@@ -160,7 +160,7 @@ def aes_encrypt(text: str, aes_key: str) -> Optional[str]:
 def parse_msg_xml(xml_str: str) -> dict:
     """解析消息XML"""
     try:
-        root = ET.fromstring(xml_str)
+        root = ET.fromstring(xml_str)  # noqa: S314
         result = {}
         for child in root:
             result[child.tag] = child.text or ""
@@ -208,7 +208,7 @@ def send_text_message(user_id: str, content: str, agent_id: str = None) -> bool:
     try:
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=10) as r:
+        with urllib.request.urlopen(req, timeout=10) as r:  # noqa: S310
             resp = json.loads(r.read())
             print(f"[WeCom] send_text_message resp: {resp}")
             ok = resp.get("errcode") == 0
@@ -463,7 +463,7 @@ async def wecom_callback(request: Request):
     signature = ""
     timestamp = ""
     nonce = ""
-    msg_signature = ""
+    msg_signature = ""  # noqa: F841
 
     # 从URL解析（POST body是加密的XML）
     query_params = dict(request.query_params)
@@ -484,11 +484,11 @@ async def wecom_callback(request: Request):
         else:
             # 方法2：用Encrypt字段内容验证
             try:
-                root = ET.fromstring(xml_str)
+                root = ET.fromstring(xml_str)  # noqa: S314
                 encrypt_val = root.find("Encrypt").text or ""
                 if encrypt_val and verify_url_signature(signature, WECOM_TOKEN, timestamp, nonce, encrypt=encrypt_val):
                     encrypt_for_verify = encrypt_val
-                    print(f"[WeCom] 使用Encrypt字段内容验证签名")
+                    print("[WeCom] 使用Encrypt字段内容验证签名")
             except Exception as e:
                 print(f"[WeCom] XML解析/验证失败: {e}")
         
@@ -503,7 +503,7 @@ async def wecom_callback(request: Request):
             encrypted_data = base64.b64decode(encrypt_for_verify)
             decrypted_xml = aes_decrypt(encrypted_data, WECOM_AES_KEY)
             if decrypted_xml is None:
-                print(f"[WeCom] 消息解密失败（AppId验证不通过或其他原因）")
+                print("[WeCom] 消息解密失败（AppId验证不通过或其他原因）")
                 return PlainTextResponse("success")
             xml_str = decrypted_xml
             print(f"[WeCom] 解密后消息: {xml_str[:200]}")

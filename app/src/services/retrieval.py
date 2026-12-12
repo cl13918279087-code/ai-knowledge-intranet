@@ -6,7 +6,6 @@ import re
 import sys
 import threading
 import time as time_module
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 # 确保能导入 config
@@ -17,7 +16,6 @@ from config import (
 )
 
 from qdrant_client import QdrantClient
-from qdrant_client.http import models
 import numpy as np
 from rank_bm25 import BM25Okapi
 from model_cache import get_embedding_model, get_qdrant_client
@@ -315,7 +313,7 @@ def _ollama_call(prompt: str, query: str, sources: list):
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=600) as resp:
+        with urllib.request.urlopen(req, timeout=600) as resp:  # noqa: S310
             result = json.loads(resp.read().decode("utf-8"))
     except (urllib.error.URLError, TimeoutError) as e:
         return {

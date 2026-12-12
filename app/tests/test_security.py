@@ -163,7 +163,7 @@ def test_chunk_metadata_records_owner_from_principal():
 
 @pytest.fixture()
 def client():
-    fastapi = pytest.importorskip("fastapi")
+    fastapi = pytest.importorskip("fastapi")  # noqa: F841
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 

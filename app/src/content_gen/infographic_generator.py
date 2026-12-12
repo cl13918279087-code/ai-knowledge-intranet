@@ -18,7 +18,7 @@ INFO_DIR = str(config.GENERATED_FILES_DIR / "infographics")
 
 # 预检测 PIL
 try:
-    from PIL import Image, ImageDraw, ImageFont, ImageFilter
+    from PIL import Image, ImageDraw, ImageFont, ImageFilter  # noqa: F401
     HAS_PIL = True
 except ImportError:
     HAS_PIL = False
@@ -104,7 +104,7 @@ class InfographicRenderer:
             if _os.path.exists(p):
                 try:
                     return ImageFont.truetype(p, size)
-                except Exception:
+                except Exception:  # noqa: S110
                     pass
         return ImageFont.load_default()
 

@@ -5,16 +5,16 @@ GET  /api/docs/upload/jobs        任务列表
 GET  /api/docs/upload/jobs/{id}   任务详情
 DELETE /api/docs/upload/jobs/{id} 取消任务
 """
-import uuid, time as _time, os, shutil, sys, asyncio, traceback
+import uuid, time as _time, os, shutil, sys, traceback
 from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, UploadFile, File, HTTPException
 from routers.documents import _read_upload_bounded, _UploadTooLarge
 from fastapi.responses import JSONResponse
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from config import UPLOAD_DIR, DOCUMENTS_DIR, COLLECTION_NAME
+from config import UPLOAD_DIR, DOCUMENTS_DIR
 from schemas import (
-    BatchUploadResponse, JobListResponse, JobDetailResponse,
+    JobListResponse, JobDetailResponse,
     FileStatus, UploadJob,
 )
 
@@ -49,7 +49,6 @@ def _process_single_file(
     后台线程处理单个文件：写入磁盘 + 向量化。
     content 已在上层从 UploadFile 读取，不依赖 FastAPI 请求上下文。
     """
-    from services.document import vectorize_document
 
     file_status = job.files[file_idx]
 
@@ -122,7 +121,7 @@ def _process_batch(job: UploadJob, collected: list):
 
     # ── 最终状态 ──────────────────────────────────────────────
     if job.status != "cancelled":
-        success = sum(1 for f in job.files if f.upload_status == "success")
+        success = sum(1 for f in job.files if f.upload_status == "success")  # noqa: F841
         failed  = sum(1 for f in job.files if f.upload_status in ("failed", "skipped"))
         job.status = "completed" if failed == 0 else "partial_fail"
     job.updated_at = _time.time()
@@ -133,7 +132,7 @@ def _process_batch(job: UploadJob, collected: list):
 @router.post("/api/docs/upload/batch")
 async def batch_upload(
     bg: BackgroundTasks,
-    files: list[UploadFile] = File(...),  # 大小校验在下方逐个执行（File() 不支持 max_size）
+    files: list[UploadFile] = File(...),  # 大小校验在下方逐个执行（File() 不支持 max_size）  # noqa: B008
 ):
     """
     批量上传接口。

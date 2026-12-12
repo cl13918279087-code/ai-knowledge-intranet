@@ -205,7 +205,7 @@ class PPTGenerateRequest(BaseModel):
     query: str = Field(default="", description="知识库检索关键词")
     top_k: int = Field(default=5, description="检索文档数")
     llm_text: str = Field(default="", description="LLM 已生成的内容")
-    output_dir: str = Field(default="/tmp", description="输出目录")
+    output_dir: str = Field(default="/tmp", description="输出目录")  # noqa: S108
     theme: str = Field(default="classic", description="配色主题: classic|executive|fresh|warm|purple")
 
 class InfographicGenerateRequest(BaseModel):
@@ -301,20 +301,9 @@ def _append_message(session_id: str, role: str, content: str):
         session["messages"] = session["messages"][-50:]
 
 
-# ============ 从 api_server 转发（避免循环依赖时的兼容导入）============
-# 这些函数定义在 api_server.py，routers 通过 schemas.py 间接引用
-def __getattr__(name):
-    if name in (
-        "get_qdrant_client", "get_embedding_model",
-        "embedding_model", "semantic_search", "bm25_search",
-        "hybrid_search_api", "build_sources", "rag_generate_response",
-        "ollama_generate", "ollama_generate_stream",
-        "_get_or_create_session", "_append_message",
-        "sanitize_prompt_input",
-    ):
-        import api_server
-        return getattr(api_server, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+# 注：本文件末尾还有一个 __getattr__（延迟导入 retrieval）。Python 只认
+# 最后一次定义，这个位置早先那份"转发到 api_server"的实现一直是死代码，
+# 已删除；需要新属性请在末尾那个 __getattr__ 里加分支。
 
 
 # ============ 核心工具函数（直接定义，避免循环导入）============
@@ -393,9 +382,9 @@ def ollama_generate(model: str, prompt: str, **kwargs):
         options["temperature"] = 0.3
     payload = {"model": model, "prompt": prompt, "stream": False, "options": options}
     data = _json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(f"{OLLAMA_API_BASE}/api/generate", data=data,
+    req = urllib.request.Request(f"{OLLAMA_API_BASE}/api/generate", data=data,  # noqa: S310
                                  headers={"Content-Type": "application/json"}, method="POST")
-    with urllib.request.urlopen(req, timeout=600) as resp:
+    with urllib.request.urlopen(req, timeout=600) as resp:  # noqa: S310
         result = _json.loads(resp.read().decode("utf-8"))
     # gemma4 将内容输出到 thinking 字段（而非 response），需做兼容
     if not result.get("response") and result.get("thinking"):
@@ -423,7 +412,7 @@ async def ollama_generate_stream(model: str, prompt: str, **kwargs):
                     if not chunk.get("response") and chunk.get("thinking"):
                         chunk["response"] = chunk.pop("thinking")
                     yield chunk
-                except Exception:
+                except Exception:  # noqa: S110
                     pass
 
 def __getattr__(name):

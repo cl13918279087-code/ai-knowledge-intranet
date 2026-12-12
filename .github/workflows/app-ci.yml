@@ -45,7 +45,7 @@ jobs:
           # 所有轻量运行时依赖；sentence-transformers/torch 属可选重依赖，
           # 源码已改为延迟导入，导入期不再需要。
           # 单行安装：PowerShell 不认反斜杠续行，拆行会在 Windows 上失败
-          python -m pip install pytest fastapi httpx pyjwt "pydantic>=2" python-multipart qdrant-client requests rank-bm25 jieba psutil edge-tts python-pptx python-docx openpyxl Pillow pypdf
+          python -m pip install pytest pytest-cov ruff mypy fastapi httpx pyjwt "pydantic>=2" python-multipart qdrant-client requests rank-bm25 jieba psutil edge-tts python-pptx python-docx openpyxl Pillow pypdf
 
       - name: Byte-compile all sources
         working-directory: app
@@ -59,7 +59,19 @@ jobs:
           AIKB_AUTH_MODE: strict
           AIKB_ADMIN_PASSWORD: ci-only-not-a-real-secret
         run: |
-          python -m pytest tests/test_paths.py tests/test_config.py tests/test_security.py tests/test_password.py tests/test_token_revocation.py tests/test_contract.py tests/test_upload_limits.py tests/test_audit_chain.py tests/test_file_ownership.py tests/test_login_lockout.py tests/test_tts_backends.py -v
+          python -m pytest tests/test_paths.py tests/test_config.py tests/test_security.py tests/test_password.py tests/test_token_revocation.py tests/test_contract.py tests/test_upload_limits.py tests/test_audit_chain.py tests/test_file_ownership.py tests/test_login_lockout.py tests/test_tts_backends.py -v --cov=src --cov-report=json:coverage.json --cov-report=term
+
+      - name: Coverage gate
+        working-directory: app
+        run: python tools/check_coverage.py coverage.json
+
+      - name: Static checks (ruff)
+        working-directory: app
+        run: ruff check --config pyproject.toml src tools tests
+
+      - name: Type checks (mypy)
+        working-directory: app
+        run: mypy --config-file pyproject.toml
 
       - name: Fail-closed regression (anonymous must be rejected)
         working-directory: app

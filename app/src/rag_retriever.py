@@ -6,15 +6,11 @@ AI知识库 - RAG检索流程 v0.4.0
 ⚠️ 本模块已迁移至 services/retrieval.py
 本文件保留用于兼容旧调用，逐步废弃
 """
-import os
-import sys
-from pathlib import Path
 
 # ✅ 统一从 config 导入（不再重复定义）
 from config import QDRANT_URL, COLLECTION_NAME, EMBEDDING_MODEL, LLM_MODEL, TOP_K, RRF_K, BM25_TOP_K
 
 from qdrant_client import QdrantClient
-from qdrant_client.http import models
 import numpy as np
 from rank_bm25 import BM25Okapi
 import re
@@ -144,7 +140,7 @@ def _init_bm25():
     bm25 = BM25Okapi(tokenized_corpus)
 
     _bm25_caches[key] = bm25
-    _bm25_corpus = list(zip(all_ids, all_texts))
+    _bm25_corpus = list(zip(all_ids, all_texts))  # noqa: B905
 
     print(f"[BM25] 索引构建完成（{key}），共 {len(all_texts)} 篇文档")
     return _bm25_caches[key]

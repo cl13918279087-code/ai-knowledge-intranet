@@ -5,7 +5,6 @@
 """
 import urllib.request
 import json
-from pathlib import Path
 from typing import Optional
 
 import config
@@ -25,12 +24,12 @@ class WeComBot:
         """发送消息到企微群"""
         try:
             data = json.dumps(payload).encode("utf-8")
-            req = urllib.request.Request(
+            req = urllib.request.Request(  # noqa: S310
                 self.webhook_url,
                 data=data,
                 headers={"Content-Type": "application/json; charset=utf-8"}
             )
-            with urllib.request.urlopen(req, timeout=10) as r:
+            with urllib.request.urlopen(req, timeout=10) as r:  # noqa: S310
                 resp = json.loads(r.read())
                 if resp.get("errcode") == 0:
                     return True

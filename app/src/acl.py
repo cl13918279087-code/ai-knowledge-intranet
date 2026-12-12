@@ -12,7 +12,7 @@ from typing import Any, Optional
 
 from security_policy import Principal, build_filter_spec
 
-DENY_ALL_TOKEN = "__no_clearance__"
+DENY_ALL_TOKEN = "__no_clearance__"  # noqa: S105
 
 
 def current_or_given(principal: Optional[Principal] = None) -> Optional[Principal]:

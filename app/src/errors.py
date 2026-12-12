@@ -21,8 +21,8 @@ class ErrorCode(str, Enum):
 
     # 认证授权错误 (4xx)
     UNAUTHORIZED = "UNAUTHORIZED"                # 401 - 未认证
-    TOKEN_EXPIRED = "TOKEN_EXPIRED"              # 401 - Token过期
-    INVALID_TOKEN = "INVALID_TOKEN"              # 401 - 无效Token
+    TOKEN_EXPIRED = "TOKEN_EXPIRED"              # 401 - Token过期  # noqa: S105
+    INVALID_TOKEN = "INVALID_TOKEN"              # 401 - 无效Token  # noqa: S105
     FORBIDDEN = "FORBIDDEN"                      # 403 - 无权限
     INVALID_CREDENTIALS = "INVALID_CREDENTIALS"  # 401 - 认证失败
     ACCOUNT_LOCKED = "ACCOUNT_LOCKED"            # 429 - 连续失败锁定
@@ -200,7 +200,7 @@ class RateLimitedError(APIError):
         limit: Optional[int] = None,
         window: Optional[str] = None
     ):
-        details = {}
+        details: Dict[str, Any] = {}
         if endpoint:
             details["endpoint"] = endpoint
         if limit:

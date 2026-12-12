@@ -124,7 +124,7 @@ class PPTRenderer:
         self.PP_ALIGN = PP_ALIGN
         self.theme = THEMES.get(theme_name, Theme)()
 
-    def _rgb(self, h: str) -> "RGBColor":
+    def _rgb(self, h: str):
         h = h.lstrip("#")
         return self.RGBColor(int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
 
@@ -476,7 +476,7 @@ class PPTRenderer:
     # ── Main render entry ─────────────────────────────────────
     def render(self, title: str, sections: List[Dict],
                sources: List[Dict] = None, author: str = "",
-               output_dir: str = "/tmp") -> str:
+               output_dir: str = "/tmp") -> str:  # noqa: S108
         """
         Render PPTX from structured sections data.
 
@@ -536,7 +536,7 @@ class PPTRenderer:
     # ── LLM text parsing mode ─────────────────────────────────
     def render_from_llm_text(self, llm_text: str, topic: str,
                               sources: List[Dict] = None,
-                              author: str = "", output_dir: str = "/tmp") -> str:
+                              author: str = "", output_dir: str = "/tmp") -> str:  # noqa: S108
         """
         Parse LLM-generated Markdown/Text and render into PPTX.
         Supports: ## headings, - bullet points, numbered lists.
@@ -559,7 +559,7 @@ class PPTRenderer:
                 continue
             m = re.match(r"^(#{1,3})\s+(.+)$", line)
             if m:
-                depth, heading = len(m.group(1)), m.group(2).strip()
+                depth, heading = len(m.group(1)), m.group(2).strip()  # noqa: F841
                 if current:
                     current["body"] = _collapse(current_body)
                     sections.append(current)
@@ -623,7 +623,7 @@ def generate_pptx(
     sections: List[Dict] = None,
     sources: List[Dict] = None,
     author: str = "AI Knowledge Base",
-    output_dir: str = "/tmp",
+    output_dir: str = "/tmp",  # noqa: S108
     theme: str = DEFAULT_THEME,
 ) -> str:
     """

@@ -3,20 +3,18 @@
 AI知识库 - 权限控制模块 v0.4.0
 基于角色的访问控制 (RBAC)
 """
-from typing import Optional, Callable, Any
+from typing import Optional, Callable
 from functools import wraps
-from fastapi import Depends, HTTPException, Request
-from fastapi.security import HTTPBearer
+from fastapi import Depends
 
 from auth import (
     TokenData,
     UserRole,
     ROLE_PERMISSIONS,
     get_current_user,
-    require_auth,
     AuthConfig
 )
-from errors import ErrorCode, ForbiddenError, UnauthorizedError
+from errors import ForbiddenError, UnauthorizedError
 
 
 # ============ 权限检查 ============
@@ -28,7 +26,7 @@ def require_permission(permission: str):
         @app.post("/upload", dependencies=[Depends(require_permission("can_upload"))])
     """
     async def checker(
-        user: Optional[TokenData] = Depends(get_current_user)
+        user: Optional[TokenData] = Depends(get_current_user)  # noqa: B008
     ):
         # 无用户 + 认证关闭 → 匿名用户（默认viewer权限）
         if user is None:
@@ -59,7 +57,7 @@ def require_any_permission(*permissions: str):
         @app.post("/delete", dependencies=[Depends(require_any_permission("can_delete", "can_manage_users"))])
     """
     async def checker(
-        user: Optional[TokenData] = Depends(get_current_user)
+        user: Optional[TokenData] = Depends(get_current_user)  # noqa: B008
     ):
         if user is None:
             if AuthConfig.is_auth_enabled():
@@ -86,7 +84,7 @@ def require_all_permissions(*permissions: str):
         @app.post("/manage", dependencies=[Depends(require_all_permissions("can_delete", "can_manage_users"))])
     """
     async def checker(
-        user: Optional[TokenData] = Depends(get_current_user)
+        user: Optional[TokenData] = Depends(get_current_user)  # noqa: B008
     ):
         if user is None:
             if AuthConfig.is_auth_enabled():
@@ -113,7 +111,7 @@ def require_any_role(*allowed_roles: UserRole):
         @app.get("/admin", dependencies=[Depends(require_any_role(UserRole.ADMIN, UserRole.EDITOR))])
     """
     async def checker(
-        user: Optional[TokenData] = Depends(get_current_user)
+        user: Optional[TokenData] = Depends(get_current_user)  # noqa: B008
     ):
         if user is None:
             if AuthConfig.is_auth_enabled():

@@ -6,7 +6,7 @@ GET /api/files/{path:path}
 """
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse, RedirectResponse, FileResponse
-import os, urllib.parse, mimetypes, time as _time, psutil
+import os, urllib.parse, time as _time, psutil
 
 import sys
 from pathlib import Path
@@ -53,13 +53,12 @@ async def health_check():
             "tts_backend": _tts_backend_status(),
         }
     except Exception as e:
-        raise HTTPException(status_code=503, detail=f"服务异常: {str(e)}")
+        raise HTTPException(status_code=503, detail=f"服务异常: {str(e)}")  # noqa: B904
 
 
 @router.get("/api/status")
 async def get_system_status():
     """详细系统状态"""
-    from qdrant_client import QdrantClient
     from services.document import list_documents
 
     status_info = {
@@ -110,7 +109,7 @@ async def get_system_status():
             "used_gb": round(mem.used / 1024**3, 1),
             "percent": mem.percent,
         }
-    except Exception:
+    except Exception:  # noqa: S110
         pass
 
     return JSONResponse(status_info)

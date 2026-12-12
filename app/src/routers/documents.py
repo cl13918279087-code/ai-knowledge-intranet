@@ -3,9 +3,9 @@ routers/documents.py — 文档上传 / 列表 / 删除 / 下载
 GET  /api/docs  ·  POST /api/docs/upload  ·  DELETE /api/docs/{doc_id}
 GET  /api/docs/{doc_id}/download
 """
-from fastapi import APIRouter, HTTPException, UploadFile, File
+from fastapi import APIRouter, UploadFile, File
 from fastapi.responses import JSONResponse, FileResponse
-import os, uuid, hashlib, time as _time, mimetypes, json
+import os, uuid, hashlib, time as _time, json
 
 import sys
 import threading
@@ -14,11 +14,10 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import COLLECTION_NAME, DOCUMENTS_DIR, RUNTIME_DIR, UPLOAD_DIR
 from schemas import (
-    DocListItem, DocListResponse, DocumentUpdateRequest, DocumentUpdateResponse,
+    DocListItem, DocListResponse,
 )
-from qdrant_client import QdrantClient
 from schemas import get_qdrant_client
-from services.document import vectorize_document, delete_document_vectors
+from services.document import vectorize_document
 import task_pool
 
 router = APIRouter(prefix="", tags=["文档"])
@@ -342,7 +341,7 @@ async def get_upload_status(doc_id: str):
 
 @router.post("/api/docs/upload", name="上传文档")
 async def upload_document(
-    file: UploadFile = File(...),  # 大小校验在函数体内执行（File() 不支持 max_size）
+    file: UploadFile = File(...),  # 大小校验在函数体内执行（File() 不支持 max_size）  # noqa: B008
     classification: str = "internal",
 ):
     """
@@ -503,7 +502,7 @@ async def delete_document(doc_id: str):
             if fname.startswith(doc_id):
                 try:
                     (UPLOAD_DIR / fname).unlink()
-                except Exception:
+                except Exception:  # noqa: S110
                     pass
 
         return {"doc_id": doc_id, "deleted_chunks": deleted}

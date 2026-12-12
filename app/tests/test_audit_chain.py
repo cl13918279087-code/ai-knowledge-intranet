@@ -33,7 +33,7 @@ def test_chain_is_built_and_verifies(audit_home):
     assert ok, message
     records = [json.loads(ln) for ln in _lines(path)]
     assert records[0]["prev_hash"] == ""
-    for prev, cur in zip(records, records[1:]):
+    for prev, cur in zip(records, records[1:]):  # noqa: B905
         assert cur["prev_hash"] == prev["entry_hash"]
 
 

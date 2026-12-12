@@ -3,7 +3,7 @@ routers/generate.py — 内容生成（PPT / 信息图 / TTS / 音色列表）
 POST /api/generate/ppt  ·  POST /api/generate/infographic  ·  POST /api/generate/tts
 GET  /api/generate/task/{task_id}  ← 异步任务状态查询
 """
-from fastapi import APIRouter, HTTPException, BackgroundTasks
+from fastapi import APIRouter, BackgroundTasks
 from fastapi.responses import JSONResponse
 from datetime import datetime
 import os, re, json as _json, uuid
@@ -16,10 +16,7 @@ from config import LLM_MODEL, TTS_OUTPUT_DIR
 from artifacts import owned_name, adopt
 from schemas import (
     PPTGenerateRequest, InfographicGenerateRequest, TTSGenerateRequest,
-    ollama_generate, ollama_generate_stream,
-    get_qdrant_client, embedding_model, get_embedding_model,
-    semantic_search, bm25_search, hybrid_search,
-    task_put, task_update, task_get,
+    ollama_generate, task_put, task_update, task_get,
 )
 from routers.synthesize import _build_synth_context
 
@@ -105,7 +102,7 @@ def _run_ppt(task_id: str, request: PPTGenerateRequest) -> None:
                             _json.loads(candidate)
                             json_str = candidate
                             break
-                        except Exception:
+                        except Exception:  # noqa: S110
                             pass
             if not json_str:
                 task_update(task_id, "error", "PPT生成失败（LLM未返回有效JSON），LLM原始输出：" + llm_text[:200])
@@ -237,7 +234,7 @@ def _run_infographic(task_id: str, request: InfographicGenerateRequest) -> None:
                             _json.loads(candidate)
                             json_str = candidate
                             break
-                        except Exception:
+                        except Exception:  # noqa: S110
                             pass
                     if json_str:
                         break
@@ -339,7 +336,7 @@ def _run_tts(task_id: str, request: TTSGenerateRequest) -> None:
                 try:
                     with open(srt_path, 'r', encoding='utf-8') as f:
                         response["subtitle_vtt"] = generate_subtitle_vtt(text=f.read())
-                except Exception:
+                except Exception:  # noqa: S110
                     pass
             task_update(task_id, "ok", "语音生成完成", result=response)
             return
@@ -378,7 +375,7 @@ def _run_tts(task_id: str, request: TTSGenerateRequest) -> None:
             response["subtitle_path"] = f"/api/download/{srt_path.name}"
             try:
                 response["subtitle_vtt"] = generate_subtitle_vtt(text=srt_path.read_text(encoding='utf-8'))
-            except Exception:
+            except Exception:  # noqa: S110
                 pass
         task_update(task_id, "ok", "语音生成完成", result=response)
 

@@ -5,14 +5,12 @@ JWT Token 认证 + 用户管理
 向后兼容:默认 allow_all=True(认证功能可选开启)
 """
 import os
-import sys
 import time
-import json
 import hashlib
 import secrets
 from pathlib import Path
 from typing import Optional, Dict, Any, Tuple
-from datetime import datetime, timedelta
+from datetime import datetime
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -20,7 +18,7 @@ try:
     import jwt  # PyJWT: pip install pyjwt
     _JWT_AVAILABLE = True
 except ImportError:
-    jwt = None
+    jwt = None  # type: ignore[assignment]
     _JWT_AVAILABLE = False
 
 from fastapi import Request, Depends, HTTPException
@@ -28,8 +26,6 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel
 
 from errors import (
-    ErrorCode,
-    ErrorResponse,
     UnauthorizedError,
     InvalidCredentialsError,
     AccountLockedError,
@@ -67,7 +63,7 @@ def _load_jwt_secret() -> str:
         # is far safer than a shared constant.
         import warnings
 
-        warnings.warn(
+        warnings.warn(  # noqa: B028
             "Could not persist AIKB_HOME/data/jwt_secret; using an ephemeral "
             "signing key. Issued tokens will not survive a restart.",
             RuntimeWarning,
@@ -140,7 +136,7 @@ class TokenPayload(BaseModel):
     exp: int  # 过期时间
     iat: int  # 签发时间
     ver: int = 0  # 令牌版本号,与 User.token_version 不一致即失效
-    token_type: str = "access"
+    token_type: str = "access"  # noqa: S105
 
 
 class LoginRequest(BaseModel):
@@ -152,7 +148,7 @@ class LoginRequest(BaseModel):
 class LoginResponse(BaseModel):
     """登录响应"""
     access_token: str
-    token_type: str = "bearer"
+    token_type: str = "bearer"  # noqa: S105
     expires_in: int
     role: str
     permissions: Dict[str, bool]
@@ -442,11 +438,11 @@ class JWTManager:
             )
 
         except jwt.ExpiredSignatureError:
-            raise TokenExpiredError()
+            raise TokenExpiredError()  # noqa: B904
         except jwt.InvalidTokenError as e:
-            raise InvalidTokenError(reason=str(e))
+            raise InvalidTokenError(reason=str(e))  # noqa: B904
         except (KeyError, ValueError) as e:
-            raise InvalidTokenError(reason=f"Invalid token payload: {e}")
+            raise InvalidTokenError(reason=f"Invalid token payload: {e}")  # noqa: B904
 
     @staticmethod
     def verify_token(token: str) -> Optional[TokenData]:
@@ -496,8 +492,8 @@ bearer_scheme = HTTPBearer(auto_error=False)  # auto_error=False makes it option
 
 
 async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    request: Request = None
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),  # noqa: B008
+    request: Optional[Request] = None
 ) -> Optional[TokenData]:
     """
     获取当前认证用户(可选)
@@ -551,7 +547,7 @@ async def get_current_user(
 
 
 async def require_auth(
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)  # noqa: B008
 ) -> TokenData:
     """
     要求认证(必须提供有效Token)
@@ -563,9 +559,9 @@ async def require_auth(
     try:
         data = JWTManager.decode_token(credentials.credentials)
     except TokenExpiredError:
-        raise UnauthorizedError(message="登录已过期，请重新登录")
+        raise UnauthorizedError(message="登录已过期，请重新登录")  # noqa: B904
     except InvalidTokenError as e:
-        raise UnauthorizedError(message=f"无效的访问令牌: {e.message}")
+        raise UnauthorizedError(message=f"无效的访问令牌: {e.message}")  # noqa: B904
 
     if not token_still_valid(data):
         raise UnauthorizedError(message="登录状态已失效，请重新登录")
@@ -577,7 +573,7 @@ def require_role(*allowed_roles: UserRole):
     要求特定角色
     用法:@app.get("/admin", dependencies=[Depends(require_role(UserRole.ADMIN))])
     """
-    async def checker(user: TokenData = Depends(require_auth)):
+    async def checker(user: TokenData = Depends(require_auth)):  # noqa: B008
         if user.role not in allowed_roles:
             raise UnauthorizedError(
                 message=f"需要 {'/'.join(r.value for r in allowed_roles)} 权限",
@@ -627,7 +623,7 @@ def _audit_login(action: str, username: str, extra: Optional[Dict[str, Any]] = N
                 "detail": extra or {},
             }
         )
-    except Exception:  # pragma: no cover - 审计模块缺失不能阻断登录
+    except Exception:  # pragma: no cover - 审计模块缺失不能阻断登录  # noqa: S110
         pass
 
 
@@ -676,7 +672,7 @@ def create_auth_router():
 
         return LoginResponse(
             access_token=token,
-            token_type="bearer",
+            token_type="bearer",  # noqa: S106
             expires_in=expires_in,
             role=user.role.value,
             permissions=ROLE_PERMISSIONS[user.role]
@@ -721,8 +717,9 @@ def create_auth_router():
             }
 
         # 自动登录
+        created = user_store.get_user(request.username)
         token, expires_in = JWTManager.create_access_token(
-            request.username, role, user_store.get_user(request.username).token_version
+            request.username, role, created.token_version if created else 0
         )
 
         return {
@@ -737,7 +734,7 @@ def create_auth_router():
 
     @router.get("/me")
     async def get_current_user_info(
-        user: TokenData = Depends(require_auth)
+        user: TokenData = Depends(require_auth)  # noqa: B008
     ):
         """
         获取当前用户信息
@@ -754,7 +751,7 @@ def create_auth_router():
     @router.post("/change-password")
     async def change_password(
         payload: Dict[str, Any],
-        user: TokenData = Depends(require_auth),
+        user: TokenData = Depends(require_auth),  # noqa: B008
     ):
         """修改本人口令。
 
@@ -781,7 +778,7 @@ def create_auth_router():
 
     @router.post("/refresh")
     async def refresh_token(
-        user: TokenData = Depends(require_auth)
+        user: TokenData = Depends(require_auth)  # noqa: B008
     ):
         """
         刷新访问令牌
