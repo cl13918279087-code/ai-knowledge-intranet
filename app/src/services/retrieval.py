@@ -306,7 +306,7 @@ def _ollama_call(prompt: str, query: str, sources: list):
         "stream": False,
     }
     data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
+    req = urllib.request.Request(  # noqa: S310 — 目标地址来自配置项，不是外部输入
         f"{OLLAMA_HOST}/api/generate",
         data=data,
         headers={"Content-Type": "application/json"},
