@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI知识库</title>
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self';">
+  <!-- DM Sans 主字体（本地托管） -->
+  <link rel="stylesheet" href="./fonts/dmsans.css">
+  <link rel="stylesheet" href="app.css?v=20260711a">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌿</text></svg>">
+</head>
+<body>
+
+<!-- ======= TOAST ======= -->
+<div id="toast" class="toast" role="alert" aria-live="polite"></div>
+
+<!-- ======= HEADER ======= -->
+<header class="header">
+  <div class="header-left">
+    <button id="sidebar-toggle" class="icon-btn" aria-label="菜单">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+    </button>
+    <div class="logo">
+      <span class="logo-icon">🌿</span>
+      <span class="logo-text">AI知识库</span>
+    </div>
+  </div>
+  <div class="header-right">
+    <div class="status-badge" id="status-badge">
+      <span class="status-dot" id="status-dot"></span>
+      <span class="status-text" id="status-text">检测中</span>
+    </div>
+    <div class="vectors-info" id="vectors-info" title="向量库">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+      <span id="vectors-count">--</span>
+    </div>
+    <button id="theme-toggle" class="icon-btn" aria-label="切换主题">
+      <svg class="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+      <svg class="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+    </button>
+  </div>
+</header>
+
+<!-- ======= MAIN LAYOUT ======= -->
+<div class="layout">
+
+  <!-- SIDEBAR -->
+  <aside class="sidebar" id="sidebar" aria-label="导航菜单">
+    <!-- 移动端导航菜单 -->
+    <div class="sidebar-nav">
+      <div class="sidebar-section-title">功能菜单</div>
+      <button class="sidebar-nav-item active" data-mode="qa" data-nav="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        智能问答
+      </button>
+      <button class="sidebar-nav-item" data-mode="search" data-nav="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        文档检索
+      </button>
+      <button class="sidebar-nav-item" data-mode="summarize" data-nav="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" y1="10" x2="3" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="21" y1="18" x2="9" y2="18"/></svg>
+        文档摘要
+      </button>
+      <button class="sidebar-nav-item" data-mode="synthesize" data-nav="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>
+        综合报告
+      </button>
+      <button class="sidebar-nav-item" data-mode="library" data-nav="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        传统查询
+      </button>
+      <button class="sidebar-nav-item" data-mode="chat" data-nav="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4m0 0H8m4 0h4"/><rect x="3" y="8" width="18" height="12" rx="2"/></svg>
+        自由聊天
+      </button>
+      <button class="sidebar-nav-item" data-mode="generate" data-nav="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+        内容生成
+      </button>
+    </div>
+    <div class="sidebar-divider"></div>
+    <!-- 历史记录 -->
+    <div class="sidebar-header">
+      <button class="new-chat-btn" id="new-chat-btn">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        新建对话
+      </button>
+    </div>
+    <div class="chat-history" id="chat-history">
+      <div class="history-empty">
+        <p>暂无历史对话</p>
+      </div>
+    </div>
+  </aside>
+  <div class="sidebar-overlay" id="sidebar-overlay"></div>
+
+  <!-- MAIN CONTENT -->
+  <main class="main" id="main">
+
+    <!-- RESULT AREA -->
+    <div class="result-area" id="result-area">
+      <!-- Empty state -->
+      <div class="empty-state" id="empty-state">
+        <div class="empty-icon">🌿</div>
+        <h2>开始探索知识库</h2>
+        <p>提出您所需了解的信息，或切换到其他模式</p>
+        <div class="quick-prompts" id="quick-prompts">
+          <button class="quick-prompt" data-query="AI如何提升招聘效率？">AI如何提升招聘效率？</button>
+          <button class="quick-prompt" data-query="薪酬管理的最佳实践？">薪酬管理的最佳实践？</button>
+          <button class="quick-prompt" data-query="绩效考核怎么做？">绩效考核怎么做？</button>
+        </div>
+      </div>
+      <!-- Messages will be injected here -->
+      <div class="messages" id="messages"></div>
+    </div>
+
+    <!-- INPUT AREA -->
+    <div class="input-area" id="input-area">
+      <!-- Summarize mode: text input -->
+      <div class="summarize-input-panel" id="summarize-panel" style="display:none">
+        <textarea id="summarize-text" class="summarize-textarea" placeholder="粘贴或输入要摘要的文本内容..." rows="5"></textarea>
+        <div class="summarize-controls">
+          <div class="summary-level-selector">
+            <label>摘要级别：</label>
+            <button class="level-btn" data-level="one_sentence">一句话</button>
+            <button class="level-btn active" data-level="short">短摘要</button>
+            <button class="level-btn" data-level="long">详细摘要</button>
+          </div>
+          <button id="summarize-submit-btn" class="panel-submit-btn">生成摘要</button>
+        </div>
+      </div>
+
+      <!-- Main input -->
+      <div class="input-wrapper" id="input-wrapper">
+        <div class="input-container">
+          <textarea 
+            id="message-input" 
+            class="message-input" 
+            placeholder="提出您所需了解信息..." 
+            rows="1" 
+            autocomplete="off"
+            aria-label="输入问题"
+          ></textarea>
+          <div class="input-meta">
+            <span class="char-count"><span id="char-num">0</span>/500</span>
+            <span class="session-id" id="session-id-display" style="display:none">会话: <span id="session-id-val"></span></span>
+          </div>
+        </div>
+        <div class="send-controls">
+          <div class="mode-indicator" id="mode-indicator">
+            <span class="indicator-label">模式:</span>
+            <span class="indicator-value" id="current-mode-label">智能问答</span>
+          </div>
+          <button class="send-btn" id="send-btn" aria-label="发送" disabled>
+            <svg class="send-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 22 2 2"/></svg>
+            <div class="loading-spinner" id="send-spinner" style="display:none">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10" stroke-opacity="0.25"/><path d="M12 2a10 10 0 0 1 10 10" stroke-linecap="round"/></svg>
+            </div>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 综合报告面板（独立于 input-area，位于 main 主区域） -->
+    <div class="synthesize-input-panel" id="synthesize-panel">
+      <div class="input-wrapper">
+        <div class="input-container">
+          <textarea id="synthesize-topic" class="synthesize-input" placeholder="输入要综合的主题，例如：企业数字化转型策略" rows="1"></textarea>
+          <div class="input-meta">
+            <span class="char-count"><span id="synthesize-char-num">0</span>/500</span>
+          </div>
+        </div>
+        <div class="send-controls">
+          <div class="mode-indicator" id="mode-indicator-synthesize">
+            <span class="indicator-label">模式:</span>
+            <span class="indicator-value">综合报告</span>
+          </div>
+          <button class="send-btn" id="synthesize-submit-btn" aria-label="生成报告">
+            <svg class="send-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 内容生成面板 -->
+    <div class="generate-panel" id="generate-panel" style="display:none">
+      <div class="generate-header">
+        <h2 class="generate-title">📊 内容生成</h2>
+        <p class="generate-desc">基于知识库内容，自动生成 PPT、信息图或语音播报</p>
+      </div>
+
+      <!-- 类型选择 -->
+      <div class="generate-type-selector">
+        <button class="gen-type-btn active" data-type="ppt">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+          <span>PPT</span>
+        </button>
+        <button class="gen-type-btn" data-type="infographic">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 15h18M9 9v12"/></svg>
+          <span>信息图</span>
+        </button>
+        <button class="gen-type-btn" data-type="tts">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/></svg>
+          <span>语音</span>
+        </button>
+        <button class="gen-type-btn" data-type="podcast">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="2"/><path d="M16 16s1.5 2 4 2 4-2 4-2M9 9a3 3 0 1 1 6 0M4 4h2M18 4h2"/></svg>
+          <span>播客</span>
+        </button>
+      </div>
+
+      <!-- PPT 选项 -->
+      <div class="gen-options" id="gen-options-ppt" style="display:none">
+        <div class="gen-hint">💡 输入主题，从知识库检索相关内容并生成 PPT</div>
+      </div>
+      <!-- 信息图选项 -->
+      <div class="gen-options" id="gen-options-infographic" style="display:none">
+        <div class="gen-hint">💡 选择布局和风格后输入主题</div>
+        <div class="gen-sub-options">
+          <div class="gen-sub-group">
+            <label class="gen-sub-label">布局：</label>
+            <div class="gen-radio-group">
+              <label class="gen-radio"><input type="radio" name="info-layout" value="article" checked> article</label>
+              <label class="gen-radio"><input type="radio" name="info-layout" value="timeline"> timeline</label>
+              <label class="gen-radio"><input type="radio" name="info-layout" value="stats"> stats</label>
+              <label class="gen-radio"><input type="radio" name="info-layout" value="comparison"> comparison</label>
+            </div>
+          </div>
+          <div class="gen-sub-group">
+            <label class="gen-sub-label">风格：</label>
+            <div class="gen-radio-group">
+              <label class="gen-radio"><input type="radio" name="info-style" value="modern" checked> modern</label>
+              <label class="gen-radio"><input type="radio" name="info-style" value="gradient"> gradient</label>
+              <label class="gen-radio"><input type="radio" name="info-style" value="elegant"> elegant</label>
+              <label class="gen-radio"><input type="radio" name="info-style" value="fresh"> fresh</label>
+            </div>
+          </div>
+        </div>
+      </div>
+      <!-- 语音/播客选项 -->
+      <div class="gen-options" id="gen-options-tts" style="display:none">
+        <div class="gen-hint">🎙️ 输入内容，转为语音播报（晓晓女声）</div>
+      </div>
+      <div class="gen-options" id="gen-options-podcast" style="display:none">
+        <div class="gen-hint">🎙️ 输入内容，生成双人对话播客风格（晓晓+云希）</div>
+      </div>
+
+      <!-- 主题输入 -->
+      <div class="gen-input-area">
+        <textarea id="gen-topic" class="gen-topic-input" placeholder="输入内容主题，例如：银行业数字化转型趋势" rows="2"></textarea>
+        <button id="gen-submit-btn" class="gen-submit-btn">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+          生成
+        </button>
+      </div>
+
+      <!-- 结果区域 -->
+      <div class="gen-result-area" id="gen-result-area" style="display:none">
+        <div class="gen-result-status" id="gen-result-status"></div>
+        <div class="gen-result-info" id="gen-result-info"></div>
+        <div class="gen-result-preview" id="gen-result-preview"></div>
+      </div>
+    </div>
+
+    <!-- 知识库文档面板（独立于 input-area，填充 main 主区域） -->
+    <div class="library-panel" id="library-panel">
+      <!-- 工具栏 -->
+      <div class="library-toolbar">
+        <div class="library-toolbar-left">
+          <h3 class="library-title">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+            知识库文档
+          </h3>
+          <span class="library-count-badge" id="doc-total">0</span>
+        </div>
+        <div class="library-toolbar-right">
+          <div class="library-search-box">
+            <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="text" id="library-search" class="library-search-input" placeholder="搜索文档名称...">
+          </div>
+          <button class="library-upload-btn" id="library-upload-btn">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            上传文档
+          </button>
+          <button class="library-upload-btn" id="library-batch-btn" style="margin-left:6px">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>
+            批量上传
+          </button>
+        </div>
+      </div>
+      <!-- 上传区域（折叠） -->
+      <div class="library-upload-area" id="library-upload-area" style="display:none">
+        <input type="file" id="library-upload-input" accept=".pdf,.doc,.docx,.txt,.md,.xlsx,.xls,.pptx,.png,.jpg,.jpeg,.gif,.bmp,.webp">
+        <span>📤 点击或拖拽上传新文档（上传后需重新入库）</span>
+      </div>
+      <!-- 批量上传面板 -->
+      <div class="library-batch-panel" id="library-batch-panel" style="display:none">
+        <div class="batch-panel-header">
+          <span>📁 批量上传</span>
+          <button id="batch-close-btn" class="batch-close-btn" title="关闭">×</button>
+        </div>
+        <div class="batch-drop-zone" id="batch-drop-zone">
+          <!-- 文件夹批量上传入口（webkitdirectory 触发浏览器双重确认，安全机制无法消除） -->
+          <input type="file" id="batch-file-input-folder" class="batch-file-input-hidden" webkitdirectory accept=".pdf,.doc,.docx,.txt,.md,.xlsx,.xls,.pptx,.png,.jpg,.jpeg,.gif,.bmp,.webp" multiple>
+          <!-- 多文件选择入口（无目录权限，仅单次确认） -->
+          <input type="file" id="batch-file-input" class="batch-file-input-hidden" accept=".pdf,.doc,.docx,.txt,.md,.xlsx,.xls,.pptx,.png,.jpg,.jpeg,.gif,.bmp,.webp" multiple>
+          <div class="batch-drop-hint">
+            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            <p id="batch-hint-main">点击选择文件（支持多选）</p>
+            <p class="batch-drop-sub" id="batch-hint-sub">支持 pdf, docx, txt, xlsx, pptx, png 等格式</p>
+          </div>
+          <div class="batch-mode-btns">
+            <button type="button" id="batch-select-folder-btn" class="batch-mode-btn">📂 选择文件夹</button>
+            <button type="button" id="batch-select-files-btn" class="batch-mode-btn">📄 选择文件</button>
+          </div>
+        </div>
+        <div class="batch-file-list" id="batch-file-list"></div>
+        <div class="batch-footer" id="batch-footer" style="display:none">
+          <span id="batch-summary"></span>
+          <div class="batch-actions">
+            <button id="batch-cancel-btn" class="batch-btn batch-btn-cancel">取消</button>
+            <button id="batch-start-btn" class="batch-btn batch-btn-start">开始上传</button>
+          </div>
+        </div>
+      </div>
+      <!-- 文档列表 -->
+      <div class="library-doc-list" id="library-doc-list">
+        <div class="library-loading" id="library-loading">加载中...</div>
+      </div>
+      <!-- 分页 -->
+      <div class="library-pagination" id="library-pagination" style="display:none">
+        <div class="pagination-info" id="pagination-info"></div>
+        <div class="pagination-controls">
+          <button class="page-btn" id="page-first" title="首页">«</button>
+          <button class="page-btn" id="page-prev" title="上一页">‹</button>
+          <div class="page-numbers" id="page-numbers"></div>
+          <button class="page-btn" id="page-next" title="下一页">›</button>
+          <button class="page-btn" id="page-last" title="末页">»</button>
+        </div>
+        <div class="page-size-select">
+          <label>每页</label>
+          <select id="page-size-select">
+            <option value="10">10</option>
+            <option value="20" selected>20</option>
+            <option value="50">50</option>
+          </select>
+          <label>条</label>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- ======= RESULT TEMPLATES (hidden) ======= -->
+
+<template id="tpl-message-user">
+  <div class="message message-user">
+    <div class="message-content">
+      <div class="message-text"></div>
+    </div>
+    <div class="message-avatar">👤</div>
+  </div>
+</template>
+
+<template id="tpl-message-ai">
+  <div class="message message-ai">
+    <div class="message-avatar">🌿</div>
+    <div class="message-content">
+      <div class="message-text"></div>
+      <div class="message-sources"></div>
+      <div class="message-footer">
+        <span class="msg-mode"></span>
+        <span class="msg-latency"></span>
+      </div>
+    </div>
+  </div>
+</template>
+
+<template id="tpl-source-card">
+  <div class="source-card">
+    <div class="source-header">
+      <span class="source-icon">📄</span>
+      <span class="source-title"></span>
+      <span class="source-chip"></span>
+      <span class="source-score"></span>
+    </div>
+    <div class="source-excerpt"></div>
+  </div>
+</template>
+
+<template id="tpl-result-card">
+  <div class="result-card">
+    <div class="result-header">
+      <h3 class="result-title"></h3>
+      <div class="result-meta">
+        <span class="mode-badge"></span>
+        <span class="score-badge"></span>
+      </div>
+    </div>
+    <p class="result-snippet"></p>
+    <div class="result-footer">
+      <span class="chunk-info"></span>
+    </div>
+  </div>
+</template>
+
+<template id="tpl-loading-dots">
+  <div class="loading-dots">
+    <span></span><span></span><span></span>
+  </div>
+</template>
+
+<script src="app.js?v=20260712d" ></script>
+</body>
+</html>

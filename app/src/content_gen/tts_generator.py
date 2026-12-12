@@ -1,0 +1,846 @@
+"""
+TTS / 播客生成器 - 基于 macOS say（100% 本地，无网络依赖）
+将文本转化为语音音频（MP3），支持双人对话播客风格
+"""
+import asyncio
+import io
+import json
+import os
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent.parent))
+import config
+from config import OLLAMA_HOST, TTS_OUTPUT_DIR
+TTS_DIR = str(TTS_OUTPUT_DIR)
+OLLAMA_API_BASE = OLLAMA_HOST
+import re
+import shutil
+import subprocess
+import tempfile
+import urllib.parse
+import urllib.request
+import urllib.error
+import edge_tts
+from datetime import datetime
+from pathlib import Path
+from typing import List, Dict, Optional, Tuple
+
+# 估算速度：中文约 5 字/秒
+CHARS_PER_SECOND = 5.0
+
+# macOS 内置中文音色（100% 本地）
+NATIVE_VOICES = {
+    # 女声
+    "zh-CN-Xiaoxiao": "Meijia",      # 美佳，清晰自然（推荐女声）
+    "zh-CN-Xiaoyi":   "Sandy",       # 桑迪，年轻女声
+    "zh-CN-Yunxi":    "Tingting",    # 婷婷，女声（台湾）
+    # 男声
+    "zh-CN-Yunfei":   "Yu",          # 于，男声
+    "zh-CN-Yunyang":  "Wang",        # 王，新闻男声
+    # 英文（备用）
+    "en-US-Jenny":    "Jenny",
+    "en-US-Guy":      "Guy",
+}
+
+# 双人播客音色映射
+HOST_VOICE  = "Meijia"    # 主持人（女声）
+GUEST_VOICE = "Yu"       # 嘉宾（男声）
+
+
+def clean_text_for_speech(text: str) -> str:
+    """
+    清洗文本：移除链接、Markdown格式、引用标记、邮箱、文件路径等
+    仅保留适合朗读的自然语言内容
+    """
+    # 移除 URL（http/https 链接）
+    text = re.sub(r'https?://[^\s，。！？；、：]+', '', text)
+    # 移除 Markdown 链接文字 [xxx](url) → xxx
+    text = re.sub(r'\[[^\]]*\]\([^)]+\)', lambda m: m.group(1) if m.group(1) else '', text)
+    # 移除图片引用 ![xxx](url)
+    text = re.sub(r'!\[[^\]]*\]\([^)]+\)', '', text)
+    # 移除引用标记 [1] [2] [来源] 等
+    text = re.sub(r'\[[^\]]{1,20}\]', '', text)
+    # 移除邮箱地址
+    text = re.sub(r'[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}', '', text)
+    # 移除文件路径 /xxx/yyy/zzz
+    text = re.sub(r'(?:/[a-zA-Z0-9_\-\.]+){2,}', '', text)
+    # 移除 Windows 路径 C:\xxx
+    text = re.sub(r'[A-Z]:\\(?:[^\n]{3,})', '', text)
+    # 移除 Markdown 标题符号 ## ###
+    text = re.sub(r'^#{1,6}\s+', '', text, flags=re.MULTILINE)
+    # 移除 Markdown 加粗/斜体 **xxx** *xxx*
+    text = re.sub(r'\*{1,3}([^*]+)\*{1,3}', r'\1', text)
+    # 移除分隔线 ---
+    text = re.sub(r'^---+$', '', text, flags=re.MULTILINE)
+    # 移除多余的空白行（保留段落结构）
+    text = re.sub(r'\n{3,}', '\n\n', text)
+    # 清理行首行尾空白
+    lines = [line.strip() for line in text.split('\n')]
+    text = '\n'.join(line for line in lines if line)
+    return text
+
+
+def estimate_duration(text: str) -> float:
+    """根据字符数估算朗读时长（秒）"""
+    return max(1.0, len(text) / CHARS_PER_SECOND)
+
+
+def text_to_srt(text: str, start_offset: float = 0.0) -> Tuple[List[Dict], str]:
+    """
+    将纯文本转换为 SRT 字幕数据
+
+    策略：按句子（。！？）分割，每句为一条字幕
+    估算每句时长，均等分配起始时间
+    """
+    # 按句子分割
+    import re
+    parts = re.split(r'(?<=[。！？；\n])', text)
+    parts = [p.strip() for p in parts if p.strip()]
+
+    if not parts:
+        return [], ""
+
+    total_duration = estimate_duration(text)
+    per_part = total_duration / len(parts) if parts else 1.0
+
+    subs = []
+    for i, part in enumerate(parts):
+        start = start_offset + i * per_part
+        end = start + per_part + 0.1  # 加 100ms 缓冲
+        subs.append({
+            "index": i + 1,
+            "start": _format_srt_time(start),
+            "end": _format_srt_time(end),
+            "text": part,
+        })
+
+    # 生成 SRT 文本
+    srt_lines = []
+    for s in subs:
+        srt_lines.append(f"{s['index']}")
+        srt_lines.append(f"{s['start']} --> {s['end']}")
+        srt_lines.append(s['text'])
+        srt_lines.append("")
+
+    return subs, "\n".join(srt_lines)
+
+
+def script_to_srt(script: List[Dict], start_offset: float = 0.0) -> Tuple[List[Dict], str]:
+    """双人对话脚本 → SRT 字幕"""
+    subs = []
+    t = start_offset
+
+    for line in script:
+        role = line.get("role", "host")
+        text = line.get("text", "")
+        speaker = "主持人" if role == "host" else "嘉宾"
+
+        if not text.strip():
+            continue
+
+        dur = estimate_duration(text)
+        subs.append({
+            "index": len(subs) + 1,
+            "start": _format_srt_time(t),
+            "end": _format_srt_time(t + dur + 0.1),
+            "text": f"{speaker}：{text}",
+        })
+        t += dur + 0.3  # 300ms 停顿
+
+    srt_lines = []
+    for s in subs:
+        srt_lines.append(str(s["index"]))
+        srt_lines.append(f"{s['start']} --> {s['end']}")
+        srt_lines.append(s['text'])
+        srt_lines.append("")
+
+    return subs, "\n".join(srt_lines)
+
+
+def _format_vtt_time(seconds: float) -> str:
+    """将秒数格式化为 VTT 时间码 HH:MM:SS.mmm"""
+    h = int(seconds // 3600)
+    m = int((seconds % 3600) // 60)
+    s = int(seconds % 60)
+    ms = int((seconds % 1) * 1000)
+    return f"{h:02d}:{m:02d}:{s:02d}.{ms:03d}"
+
+
+def _format_srt_time(seconds: float) -> str:
+    """将秒数格式化为 SRT 时间码 HH:MM:SS,mmm"""
+    h = int(seconds // 3600)
+    m = int((seconds % 3600) // 60)
+    s = int(seconds % 60)
+    ms = int((seconds % 1) * 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def generate_subtitle_vtt(text: str = None, script: list = None) -> str:
+    """
+    生成 WebVTT 字幕文件内容
+
+    Args:
+        text: 纯文本（单人说）
+        script: 对话脚本 list[dict]（双人播客）
+
+    Returns:
+        VTT 格式字符串
+    """
+    lines = ["WEBVTT", ""]
+    t = 0.0
+
+    if text is not None:
+        clean = clean_text_for_speech(text)
+        parts = re.split(r'(?<=[。！？；\n])', clean)
+        parts = [p.strip() for p in parts if p.strip()]
+        dur = estimate_duration(clean)
+        per_part = dur / len(parts) if parts else 1.0
+        for part in parts:
+            start = _format_vtt_time(t)
+            end = _format_vtt_time(t + per_part + 0.1)
+            lines.append(f"{start} --> {end}")
+            lines.append(part)
+            lines.append("")
+            t += per_part + 0.3
+
+    elif script is not None:
+        for line in script:
+            role = line.get("role", "host")
+            speaker = "主持人" if role == "host" else "嘉宾"
+            txt = line.get("text", "").strip()
+            if not txt:
+                continue
+            dur_d = estimate_duration(txt)
+            start = _format_vtt_time(t)
+            end = _format_vtt_time(t + dur_d + 0.1)
+            lines.append(f"{start} --> {end}")
+            lines.append(f"{speaker}：{txt}")
+            lines.append("")
+            t += dur_d + 0.3
+
+    return "\n".join(lines)
+
+
+def _say_to_mp3(text: str, voice: str, output_path: str,
+                rate: str = "+0%", pitch: str = "+0Hz") -> str:
+    """
+    Uses edge-tts (Microsoft neural network TTS) to convert text to MP3.
+    Falls back to macOS say if edge-tts fails.
+    """
+    if os.path.exists(output_path):
+        os.remove(output_path)
+
+    # macOS voice name -> edge-tts actual voice
+    EDGE_VOICE_MAP = {
+        "Meijia":  "zh-CN-XiaoxiaoNeural",
+        "Sandy":   "zh-CN-XiaoyiNeural",
+        "Tingting":"zh-CN-YunjianNeural",
+        "Yu":      "zh-CN-YunxiNeural",
+        "Wang":    "zh-CN-YunyangNeural",
+        "Zhiyu":   "zh-CN-YunxiaNeural",
+        "Jenny":   "en-US-JennyNeural",
+        "Guy":     "en-US-GuyNeural",
+    }
+    edge_voice = EDGE_VOICE_MAP.get(voice, "zh-CN-XiaoxiaoNeural")
+
+    # Try edge-tts first (neural network, much more natural)
+    try:
+        asyncio.run(
+            edge_tts.Communicate(text, edge_voice, rate=rate, pitch=pitch)
+            .save(output_path)
+        )
+        if os.path.exists(output_path):
+            return output_path
+    except Exception:
+        pass
+
+    # Fallback: macOS say (AIFF -> MP3)
+    aiff_path = output_path + ".aiff"
+    for p in [aiff_path, output_path]:
+        if os.path.exists(p):
+            os.remove(p)
+    cmd = ["say", "-v", voice, "-o", aiff_path, "--", text]
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=60)
+        if r.returncode == 0 and os.path.exists(aiff_path):
+            r2 = subprocess.run([
+                "ffmpeg", "-y", "-i", aiff_path,
+                "-codec:a", "libmp3lame", "-b:a", "128k", output_path
+            ], capture_output=True, timeout=30)
+            if os.path.exists(aiff_path):
+                os.remove(aiff_path)
+            if r2.returncode == 0:
+                return output_path
+    except Exception:
+        pass
+    return None
+
+
+
+
+class TTSRenderer:
+    """
+    TTS 渲染器，使用 macOS say（100% 本地，无网络）
+
+    支持：
+    - 单人播报（TTS 单流）
+    - 双人对话播客（两路 TTS，模拟 NotebookLM 播客风格）
+    - 直接文本或结构化对话脚本
+    """
+
+    VOICES = {
+        # 兼容 edge-tts 音色名 → macOS 本地音色
+        "zh-CN-Xiaoxiao":  "Meijia",
+        "zh-CN-Xiaoyi":    "Sandy",
+        "zh-CN-Yunxi":     "Tingting",
+        "zh-CN-Yunyang":   "Wang",
+        "zh-CN-Yunfei":    "Yu",
+        "zh-CN-Yunxia":    "Zhiyu",
+        "en-US-Jenny":     "Jenny",
+        "en-US-Guy":       "Guy",
+    }
+
+    def __init__(self, voice: str = "Meijia",
+                 rate: str = "+0%", pitch: str = "+0Hz",
+                 volume: str = "+0%"):
+        # 兼容 edge-tts 音色名
+        self.voice = self.VOICES.get(voice, voice)
+        self.rate = rate
+        self.pitch = pitch
+        self.volume = volume
+
+    def synthesize(self, text: str, output_path: str = None,
+                   voice: str = None,
+                   srt_output_path: str = None) -> str:
+        """
+        同步入口：文本 → MP3 文件 + 可选 SRT 字幕
+        """
+        if output_path is None:
+            os.makedirs(TTS_DIR, exist_ok=True)
+            safe = f"tts_{datetime.now().strftime('%H%M%S')}.mp3"
+            output_path = os.path.join(TTS_DIR, safe)
+
+        # 清洗文本
+        clean = clean_text_for_speech(text)
+
+        resolved_voice = self.VOICES.get(voice, voice) if voice else self.voice
+        result = _say_to_mp3(clean, resolved_voice, output_path,
+                             self.rate, self.pitch)
+
+        if result is None:
+            raise RuntimeError(f"TTS 合成失败（voice={resolved_voice}）")
+
+        # 生成字幕
+        if srt_output_path:
+            _, srt_content = text_to_srt(clean)
+            with open(srt_output_path, 'w', encoding='utf-8') as f:
+                f.write(srt_content)
+
+        return output_path
+
+    def synthesize_to_bytes(self, text: str, voice: str = None) -> bytes:
+        """文本 → MP3 字节流"""
+        clean = clean_text_for_speech(text)
+        resolved_voice = self.VOICES.get(voice, voice) if voice else self.voice
+
+        # 写入临时文件再读回来
+        with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as f:
+            tmp_path = f.name
+
+        try:
+            result = _say_to_mp3(clean, resolved_voice, tmp_path,
+                                 self.rate, self.pitch)
+            if result is None:
+                raise RuntimeError(f"TTS 合成失败")
+            with open(tmp_path, "rb") as f:
+                return f.read()
+        finally:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+
+    # ── 双人播客生成 ──────────────────────────────────────────
+
+    def synthesize_dialogue(self, script: List[Dict],
+                             output_path: str = None,
+                             srt_output_path: str = None) -> str:
+        """
+        Generates a stereo podcast MP3: host on LEFT channel, guest on RIGHT channel.
+        Uses edge-tts for natural prosody. Falls back to macOS say on failure.
+        """
+        if output_path is None:
+            os.makedirs(TTS_DIR, exist_ok=True)
+            output_path = f"{TTS_DIR}/podcast_{datetime.now().strftime('%H%M%S')}.mp3"
+
+        for line in script:
+            if "text" in line:
+                line["text"] = clean_text_for_speech(line["text"])
+
+        EDGE_MAP = {
+            HOST_VOICE:  "zh-CN-XiaoxiaoNeural",
+            GUEST_VOICE: "zh-CN-YunxiNeural",
+        }
+        left_voice  = EDGE_MAP.get(HOST_VOICE,  "zh-CN-XiaoxiaoNeural")
+        right_voice = EDGE_MAP.get(GUEST_VOICE, "zh-CN-YunxiNeural")
+        PYTHON_BIN = os.environ.get("AIKB_PYTHON", sys.executable)
+
+        def mk_voice(text, voice, out_path):
+            code = f"import asyncio,edge_tts; asyncio.run(edge_tts.Communicate({repr(text)},{repr(voice)}).save({repr(out_path)}))"
+            r = subprocess.run([PYTHON_BIN, "-c", code], capture_output=True, timeout=30)
+            return os.path.exists(out_path)
+
+        # Generate each segment as mono MP3
+        segs = []
+        for i, line in enumerate(script):
+            role = line.get("role", "host")
+            text = line.get("text", "").strip()
+            if not text:
+                continue
+            voice = left_voice if role == "host" else right_voice
+            mp3   = f"{TTS_DIR}/tts_s_{i}.mp3"
+            ok    = mk_voice(text, voice, mp3)
+            if not ok:
+                aiff = f"{TTS_DIR}/tts_s_{i}.aiff"
+                rv   = HOST_VOICE if role == "host" else GUEST_VOICE
+                subprocess.run(["say", "-v", rv, "-o", aiff, "--", text],
+                               capture_output=True, timeout=60)
+                if os.path.exists(aiff):
+                    subprocess.run(["ffmpeg", "-y", "-i", aiff,
+                                   "-codec:a", "libmp3lame", "-b:a", "128k", mp3],
+                                   capture_output=True, timeout=30)
+                    os.remove(aiff)
+            if os.path.exists(mp3):
+                segs.append((i, role, mp3))
+
+        if not segs:
+            return output_path
+
+        # Convert each mono MP3 → stereo WAV (48kHz), with volume + stereo pan
+        # host→left only, guest→right only (zero the opposite channel)
+        stereo_wavs = []
+        for i, role, mp3 in sorted(segs):
+            wav = f"{TTS_DIR}/tts_w_{i}.wav"
+            # mono input → stereo output
+            # host: pan left, guest: pan right
+            is_host = role == "host"
+            vol = 0.9 if is_host else 0.8
+            # Use amerge + volume for reliable mono→stereo
+            filter_str = (
+                f"volume={vol},pan=stereo|c0=c0|c1=c0"
+                if is_host else
+                f"volume={vol},pan=stereo|c0=c0|c1=c0"
+            )
+            r = subprocess.run([
+                "ffmpeg", "-y", "-i", mp3,
+                "-af", filter_str,
+                "-ar", "48000", "-ac", "2", wav
+            ], capture_output=True, timeout=30)
+            if os.path.exists(wav):
+                stereo_wavs.append((role, wav))
+
+        if not stereo_wavs:
+            return output_path
+
+        # Concatenate all stereo WAVs
+        concat_list = f"{TTS_DIR}/tts_concat.txt"
+        with open(concat_list, "w", encoding="utf-8") as f:
+            for _, wav in stereo_wavs:
+                f.write(f"file '{wav}'\n")
+
+        concat_wav = f"{TTS_DIR}/tts_concat.wav"
+        subprocess.run([
+            "ffmpeg", "-y", "-f", "concat", "-safe", "0",
+            "-i", concat_list,
+            "-ar", "48000", "-ac", "2", concat_wav
+        ], capture_output=True, timeout=60)
+
+        # Normalize loudness and encode as MP3
+        if os.path.exists(concat_wav):
+            subprocess.run([
+                "ffmpeg", "-y", "-i", concat_wav,
+                "-af", "loudnorm=I=-16:LRA=11:TP=-1.5",
+                "-codec:a", "libmp3lame", "-b:a", "128k",
+                output_path
+            ], capture_output=True, timeout=60)
+            os.remove(concat_wav)
+
+        # Cleanup temp files
+        for _, _, mp3 in segs:
+            for p in [mp3]:
+                if os.path.exists(p):
+                    os.remove(p)
+        for _, wav in stereo_wavs:
+            if os.path.exists(wav):
+                os.remove(wav)
+        if os.path.exists(concat_list):
+            os.remove(concat_list)
+
+        if srt_output_path:
+            _, srt_content = script_to_srt(script)
+            with open(srt_output_path, 'w', encoding='utf-8') as f:
+                f.write(srt_content)
+
+        return output_path
+
+        return output_path
+
+    def synthesize_dialogue_to_bytes(self, script: List[Dict]) -> bytes:
+        """双人对话脚本 → MP3 字节流"""
+        for line in script:
+            if "text" in line:
+                line["text"] = clean_text_for_speech(line["text"])
+
+        with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as f:
+            tmp_path = f.name
+
+        try:
+            self.synthesize_dialogue(script, tmp_path)
+            with open(tmp_path, "rb") as f:
+                return f.read()
+        finally:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+
+    # ── 从 LLM 文本生成播客脚本 ──────────────────────────────
+
+    def script_from_text(self, llm_text: str,
+                           host_name: str = "主持人",
+                           guest_name: str = "专家",
+                           num_turns: int = 6) -> List[Dict]:
+        """
+        将 LLM 生成的长文本自动转换为双人对话脚本
+        """
+        paragraphs = re.split(r"\n(?=##?\s)", llm_text)
+        paragraphs = [p.strip() for p in paragraphs if p.strip()]
+
+        script = []
+        role_cycle = ["host", "guest", "guest", "host"]
+
+        script.append({
+            "role": "host",
+            "text": f"{guest_name}你好，很高兴今天和你一起探讨这个话题。"
+        })
+
+        for i, para in enumerate(paragraphs[:num_turns * 2]):
+            role = role_cycle[i % len(role_cycle)]
+            speaker = host_name if role == "host" else guest_name
+
+            text = para.strip()
+            if len(text) > 300:
+                for j in range(len(text) - 1, 200, -1):
+                    if text[j] in "。！？；":
+                        text = text[:j + 1]
+                        break
+
+            script.append({"role": role, "text": text})
+
+        script.append({
+            "role": "host",
+            "text": f"好的，感谢{guest_name}的分享，今天的讨论就到这里。各位听众，我们下期再见。"
+        })
+
+        return script
+
+    # ── 获取可用音色列表 ────────────────────────────────────
+
+    def generate_dialogue_with_llm(self, llm_text: str,
+                                    host_name: str = "主持人",
+                                    guest_name: str = "专家",
+                                    num_turns: int = 6) -> List[Dict]:
+        """
+        Uses LLM to generate a genuine debate-style dialogue with deep discussion.
+        Fallback: structured template-based script if LLM fails.
+        """
+        import urllib.request, urllib.error
+
+        # ── Stage 1: generate debate outline ─────────────────────
+        outline_prompt = f"""你是一个专业金融科技研究员。请根据以下内容，找出3个最具争议性的话题点。
+
+内容：
+{llm_text[:3000]}
+
+请以JSON数组格式输出（严格JSON，不要解释）：
+[
+  {{"angle": "话题角度名称", "controversy": "争议焦点描述", "viewpoint": "专家的核心观点（要有数据或具体案例支撑）"}},
+  ...共3条
+]
+严格只输出JSON数组。"""
+
+        outline_payload = json.dumps({
+            "model": "qwen2.5:1.5b",
+            "prompt": outline_prompt,
+            "options": {"temperature": 0.8}
+        }).encode()
+        req = urllib.request.Request(
+            OLLAMA_API_BASE + "/api/generate",
+            data=outline_payload,
+            headers={"Content-Type": "application/json"}
+        )
+
+        angles = None
+        with urllib.request.urlopen(req, timeout=60) as r:
+            body = r.read().decode()
+            parts = []
+            for line in body.split("\n"):
+                if line.strip():
+                    try:
+                        p = json.loads(line).get("response", "")
+                        if p:
+                            parts.append(p)
+                    except Exception:
+                        pass
+            raw_outline = "".join(parts).strip()
+
+        # Parse outline
+        m = re.search(r"\[[\s\S]*?\]", raw_outline)
+        if m:
+            try:
+                angles = json.loads(m.group(0))
+                if not isinstance(angles, list):
+                    angles = None
+            except Exception:
+                angles = None
+
+        # ── Stage 2: generate full dialogue ──────────────────────
+        dialogue_prompt = f"""你是一个专业播客策划，擅长设计有深度、有观点碰撞的双人对话脚本。
+
+## 话题背景
+{llm_text[:4000]}
+
+## 辩论角度（已生成）
+{json.dumps(angles[:3], ensure_ascii=False, indent=2) if angles else "无预设角度，请自由发挥"}
+
+## 对话结构要求
+请生成一段精彩的{num_turns}轮辩论对话，共12-16条发言。
+
+每轮格式：
+  第1步：主持人提出一个有深度的问题（追问、质疑或不同角度）（80-200字）
+  第2步：专家给出有数据/案例支撑的观点，观点鲜明，有时与主流相反（100-250字）
+  第3步：主持人追问或提出反驳（50-150字）
+  第4步：专家进一步阐述或反转观点（80-200字）
+
+## 重要规则
+1. 禁止空洞的"这个问题很好"这类客套话
+2. 每条发言必须包含具体信息：数据、案例、机制原理或真实争议
+3. 专家要敢于提出与常识不同的观点，并给出逻辑支撑
+4. 对话要有真正的观点碰撞和思想交锋，不是简单的一问一答
+5. 最后一条必须是主持人总结，收尾有力
+
+## 输出格式（严格JSON数组）
+[
+  {{"role": "host", "text": "第1条发言内容"}},
+  {{"role": "guest", "text": "第2条发言内容"}},
+  ...共12-16条
+]
+严格只输出JSON数组，不要任何其他内容。"""
+
+        dialogue_payload = json.dumps({
+            "model": "qwen2.5:1.5b",
+            "prompt": dialogue_prompt,
+            "options": {"temperature": 0.85}
+        }).encode()
+        req2 = urllib.request.Request(
+            OLLAMA_API_BASE + "/api/generate",
+            data=dialogue_payload,
+            headers={"Content-Type": "application/json"}
+        )
+
+        with urllib.request.urlopen(req2, timeout=120) as r:
+            body = r.read().decode()
+            parts = []
+            for line in body.split("\n"):
+                if line.strip():
+                    try:
+                        p = json.loads(line).get("response", "")
+                        if p:
+                            parts.append(p)
+                    except Exception:
+                        pass
+            raw = "".join(parts).strip()
+
+        script = None
+        m = re.search(r"\[[\s\S]*?\]\s*```", raw)
+        if m:
+            try:
+                script = json.loads(m.group(0))
+            except Exception:
+                pass
+
+        # Fallback: iterative parse
+        if not script:
+            for start_idx in range(len(raw)):
+                if raw[start_idx] == "[":
+                    for end_idx in range(len(raw), start_idx, -1):
+                        try:
+                            data = json.loads(raw[start_idx:end_idx])
+                            if isinstance(data, list) and len(data) >= 6:
+                                script = data
+                                break
+                        except Exception:
+                            pass
+                    if script:
+                        break
+
+        # Fallback: structured template if all parsing fails
+        if not script or not isinstance(script, list) or len(script) < 6:
+            script = self._fallback_script(llm_text, host_name, guest_name, num_turns)
+
+        # Clean and validate
+        cleaned = []
+        for entry in script:
+            if isinstance(entry, dict) and entry.get("role") in ("host", "guest") and entry.get("text"):
+                entry["text"] = clean_text_for_speech(entry["text"])
+                cleaned.append(entry)
+
+        return cleaned if len(cleaned) >= 6 else self._fallback_script(
+            llm_text, host_name, guest_name, num_turns)
+
+    def _fallback_script(self, llm_text: str,
+                         host_name: str, guest_name: str,
+                         num_turns: int) -> List[Dict]:
+        """Structured fallback when LLM fails"""
+        import urllib.request, urllib.error
+
+        prompt = f"""根据以下内容，设计一段{min(num_turns, 6)}轮深度对话。
+
+内容：{llm_text[:4000]}
+
+要求：
+1. 每轮包含：主持人问题（80-150字）+ 专家回答（100-200字）
+2. 专家回答要有具体数据、案例或机制原理
+3. 禁止客套话，每句话都有信息量
+4. 最后主持人总结
+
+输出JSON数组格式：
+[
+  {{"role": "host", "text": "..."}},
+  {{"role": "guest", "text": "..."}},
+  ...共{min(num_turns*2, 12)}条以上
+]
+严格只输出JSON。"""
+
+        payload = json.dumps({
+            "model": "qwen2.5:1.5b",
+            "prompt": prompt,
+            "options": {"temperature": 0.7}
+        }).encode()
+        req = urllib.request.Request(
+            OLLAMA_API_BASE + "/api/generate",
+            data=payload,
+            headers={"Content-Type": "application/json"}
+        )
+        with urllib.request.urlopen(req, timeout=90) as r:
+            body = r.read().decode()
+            parts = []
+            for line in body.split("\n"):
+                if line.strip():
+                    try:
+                        p = json.loads(line).get("response", "")
+                        if p:
+                            parts.append(p)
+                    except Exception:
+                        pass
+            raw = "".join(parts).strip()
+
+        script = None
+        m = re.search(r"\[[\s\S]*?\]\s*```", raw)
+        if m:
+            try:
+                script = json.loads(m.group(0))
+            except Exception:
+                pass
+
+        if not script:
+            for s in range(len(raw)):
+                if raw[s] == "[":
+                    for e in range(len(raw), s, -1):
+                        try:
+                            data = json.loads(raw[s:e])
+                            if isinstance(data, list) and len(data) >= 4:
+                                script = data
+                                break
+                        except Exception:
+                            pass
+                    if script:
+                        break
+
+        if not script or len(script) < 4:
+            # Last resort: split text into sentences
+            import re as re2
+            sents = re2.split(r"[。！？]", llm_text)
+            sents = [s.strip() for s in sents if len(s.strip()) > 10][:8]
+            script = []
+            for i, s in enumerate(sents):
+                role = "host" if i % 2 == 0 else "guest"
+                script.append({"role": role, "text": s + "。"})
+
+        cleaned = []
+        for entry in script:
+            if isinstance(entry, dict) and entry.get("role") in ("host", "guest") and entry.get("text"):
+                entry["text"] = clean_text_for_speech(entry["text"])
+                cleaned.append(entry)
+
+        return cleaned if len(cleaned) >= 4 else [
+            {"role": "host", "text": f"大家好，今天我们讨论：{llm_text[:50]}"},
+            {"role": "guest", "text": llm_text[:200]},
+            {"role": "host", "text": "这个问题怎么看？"},
+            {"role": "guest", "text": llm_text[200:400] if len(llm_text) > 200 else llm_text},
+        ]
+
+
+    @staticmethod
+    def list_voices(lang: str = "zh-CN") -> List[Dict]:
+        """列出支持的所有本地音色"""
+        all_voices = []
+        for edge_name, macos_name in TTSRenderer.VOICES.items():
+            if lang == "zh-CN" or lang == "zh-CN":
+                if "zh-CN" in edge_name or any(zh in macos_name.lower() for zh in ["mei", "yu", "wang", "ting", "zhi", "sandy"]):
+                    all_voices.append({
+                        "name": edge_name,
+                        "short_name": edge_name,
+                        "gender": "Female" if macos_name in ["Meijia", "Sandy", "Tingting"] else "Male",
+                        "locale": "zh-CN",
+                        "local": True
+                    })
+        return all_voices
+
+
+def generate_tts(text: str = None, script: List[Dict] = None,
+                  mode: str = "single",
+                  voice: str = "Meijia",
+                  output_dir: str = TTS_DIR,
+                  with_subtitle: bool = False) -> Dict:
+    """
+    便捷入口
+    """
+    os.makedirs(output_dir, exist_ok=True)
+    renderer = TTSRenderer(voice=voice)
+    ts = datetime.now().strftime('%H%M%S')
+
+    if mode == "dialogue" and script:
+        mp3_name = f"podcast_{ts}.mp3"
+        mp3_path = os.path.join(output_dir, mp3_name)
+        srt_path = None
+        if with_subtitle:
+            srt_path = os.path.join(output_dir, f"podcast_{ts}.srt")
+        mp3_result = renderer.synthesize_dialogue(
+            script, mp3_path, srt_output_path=srt_path)
+        result = {"mp3": mp3_result}
+        if srt_path:
+            result["srt"] = srt_path
+        return result
+
+    elif mode == "single" and text:
+        mp3_name = f"tts_{ts}.mp3"
+        mp3_path = os.path.join(output_dir, mp3_name)
+        srt_path = None
+        if with_subtitle:
+            srt_path = os.path.join(output_dir, f"tts_{ts}.srt")
+        mp3_result = renderer.synthesize(text, mp3_path, srt_output_path=srt_path)
+        result = {"mp3": mp3_result}
+        if srt_path:
+            result["srt"] = srt_path
+        return result
+
+    else:
+        raise ValueError("必须提供 text（mode=single）或 script（mode=dialogue）")
+

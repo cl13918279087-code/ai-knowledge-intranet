@@ -1,0 +1,197 @@
+"""
+routers/system.py — 系统端点 / 文件下载 / 通用文件预览
+GET /api/health  ·  GET /api/status  ·  GET /api/modes
+GET /api/collection/info  ·  GET /api/download/{filename}
+GET /api/files/{path:path}
+"""
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import JSONResponse, RedirectResponse, FileResponse
+import os, urllib.parse, mimetypes, time as _time, psutil
+
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+# ✅ Direct imports from config (avoids circular dependency)
+from config import LLM_MODEL, EMBEDDING_MODEL, COLLECTION_NAME, DEFAULT_TOP_K, __VERSION__, RUNTIME_DIR, TTS_OUTPUT_DIR, GENERATED_FILES_DIR
+# ✅ Use centralized Qdrant client
+from schemas import get_qdrant_client
+
+router = APIRouter(prefix="", tags=["系统"])
+
+
+@router.get("/", include_in_schema=False)
+async def root_redirect():
+    """根路径 → 前端"""
+    return RedirectResponse(url="/app/", status_code=302)
+
+
+@router.get("/api/health")
+async def health_check():
+    """健康检查"""
+    try:
+        client = get_qdrant_client()
+        info = client.get_collection(COLLECTION_NAME)
+        return {
+            "status": "healthy",
+            "version": __VERSION__,
+            "qdrant": "connected",
+            "collection": COLLECTION_NAME,
+            "points_count": info.points_count
+        }
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"服务异常: {str(e)}")
+
+
+@router.get("/api/status")
+async def get_system_status():
+    """详细系统状态"""
+    from qdrant_client import QdrantClient
+    from services.document import list_documents
+
+    status_info = {
+        "timestamp": _time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "version": __VERSION__,
+        "services": {},
+        "performance": {},
+        "config": {
+            "llm_model": LLM_MODEL,
+            "embedding_model": EMBEDDING_MODEL.split("/")[-1] if "/" in EMBEDDING_MODEL else EMBEDDING_MODEL,
+            "collection": COLLECTION_NAME,
+            "top_k_default": DEFAULT_TOP_K,
+        },
+        "features": {}
+    }
+
+    # Qdrant
+    try:
+        client = get_qdrant_client()
+        info = client.get_collection(COLLECTION_NAME)
+        docs = list_documents()
+        status_info["services"]["qdrant"] = {
+            "status": "healthy",
+            "points_count": info.points_count,
+            "documents_count": len(docs),
+        }
+    except Exception as e:
+        status_info["services"]["qdrant"] = {"status": "error", "detail": str(e)}
+
+    # Ollama
+    try:
+        import ollama
+        models = ollama.list()
+        model_names = [m.get("name", "") for m in models.get("models", [])]
+        status_info["services"]["ollama"] = {
+            "status": "healthy",
+            "loaded_models": model_names,
+        }
+    except Exception as e:
+        status_info["services"]["ollama"] = {"status": "error", "detail": str(e)}
+
+    # CPU / Memory
+    try:
+        status_info["performance"]["cpu_percent"] = psutil.cpu_percent(interval=0.1)
+        mem = psutil.virtual_memory()
+        status_info["performance"]["memory"] = {
+            "total_gb": round(mem.total / 1024**3, 1),
+            "used_gb": round(mem.used / 1024**3, 1),
+            "percent": mem.percent,
+        }
+    except Exception:
+        pass
+
+    return JSONResponse(status_info)
+
+
+@router.get("/api/modes")
+async def get_modes():
+    """支持的检索/对话模式列表"""
+    return JSONResponse({
+        "search_modes": [
+            {"value": "semantic", "label": "语义检索"},
+            {"value": "bm25", "label": "关键词检索"},
+            {"value": "hybrid", "label": "混合检索"},
+        ],
+        "chat_modes": [
+            {"value": "pure_chat", "label": "纯对话"},
+            {"value": "knowledge_only", "label": "知识库问答"},
+            {"value": "with_history", "label": "带历史记录"},
+        ],
+    })
+
+
+@router.get("/api/collection/info")
+async def get_collection_info():
+    """获取 Collection 元信息"""
+    try:
+        from schemas import get_qdrant_client
+        client = get_qdrant_client()
+        info = client.get_collection(COLLECTION_NAME)
+        return JSONResponse({
+            "name": COLLECTION_NAME,
+            "vectors_count": info.vectors_count,
+            "points_count": info.points_count,
+            "status": str(info.status),
+        })
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"detail": str(e)})
+
+
+@router.get("/api/download/{filename}", name="下载生成文件")
+def download_file(filename: str):
+    """提供文件下载（/tmp 目录下）"""
+    safe_name = urllib.parse.unquote(filename)
+    search_dirs = [
+        str(RUNTIME_DIR),
+        str(GENERATED_FILES_DIR),
+        str(GENERATED_FILES_DIR / "infographics"),
+        str(TTS_OUTPUT_DIR),
+    ]
+    found_path = None
+    for d in search_dirs:
+        candidate = os.path.join(d, safe_name)
+        if os.path.isfile(candidate):
+            found_path = candidate
+            break
+
+    if not found_path:
+        return JSONResponse(status_code=404, content={"detail": f"文件不存在: {safe_name}"})
+
+    ext = os.path.splitext(safe_name)[1].lower()
+    mime_map = {
+        ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+        ".mp3": "audio/mpeg", ".srt": "application/x-subrip",
+        ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        ".pdf": "application/pdf",
+        ".txt": "text/plain", ".md": "text/markdown",
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    }
+    mime_type = mime_map.get(ext, "application/octet-stream")
+    return FileResponse(
+        found_path, filename=safe_name, media_type=mime_type,
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{urllib.parse.quote(safe_name)}"}
+    )
+
+
+@router.get("/api/files/{path:path}", name="预览生成文件")
+async def serve_file(path: str):
+    """预览/下载 /tmp 下生成的文件（安全限制，禁止目录穿越）"""
+    import os
+    safe_dir = "/tmp"
+    filepath = os.path.realpath(os.path.join(safe_dir, urllib.parse.unquote(path)))
+    if not filepath.startswith(safe_dir):
+        return JSONResponse(status_code=403, content={"detail": "禁止访问"})
+    if not os.path.isfile(filepath):
+        return JSONResponse(status_code=404, content={"detail": "文件不存在"})
+
+    ext = os.path.splitext(filepath)[1].lower()
+    mime_map = {
+        ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+        ".mp3": "audio/mpeg",
+        ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        ".pdf": "application/pdf",
+    }
+    return FileResponse(
+        filepath, media_type=mime_map.get(ext, "application/octet-stream")
+    )
