@@ -17,9 +17,11 @@
 | 贡献者 Contributor | 提交 Issue、知识条目、文档与代码 | 提交 PR |
 | 评审者 Reviewer | 内容准确性、安全合规、格式规范评审 | Approve / Request changes |
 | 维护者 Maintainer | 合并 PR、发布版本、管理目录与规范 | Merge / Release |
-| 领域 Owner | 按目录（架构、研发、运维等）把关专业质量 | 领域内 Approve |
+| 领域 Owner | 按目录（架构、研发、运维等）把关专业质量；当前全部目录由陈黎担任 | 领域内 Approve |
 
-角色通过持续贡献自然产生，无需申请：连续 3 个 PR 被合并即可申请 Reviewer，领域 Owner 由维护者按目录指定。
+角色通过持续贡献自然产生，无需申请：连续 3 个 PR 被合并即可申请 Reviewer。
+
+**当前任命**：维护者与全部目录领域 Owner 均为 **陈黎**（GitHub `@cl13918279087-code`）。所有权同步登记在 `.github/CODEOWNERS`，架构、安全、合规类变更由陈黎直接评审把关。
 
 ## 3. 贡献流程
 
