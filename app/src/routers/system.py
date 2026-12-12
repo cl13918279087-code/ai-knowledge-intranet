@@ -20,6 +20,16 @@ from schemas import get_qdrant_client
 router = APIRouter(prefix="", tags=["系统"])
 
 
+def _tts_backend_status() -> dict:
+    """TTS 后端可用性；探测失败不影响健康检查本身。"""
+    try:
+        from content_gen.tts_generator import tts_backend_status
+
+        return tts_backend_status()
+    except Exception:
+        return {"available": False}
+
+
 @router.get("/", include_in_schema=False)
 async def root_redirect():
     """根路径 → 前端"""
@@ -37,7 +47,10 @@ async def health_check():
             "version": __VERSION__,
             "qdrant": "connected",
             "collection": COLLECTION_NAME,
-            "points_count": info.points_count
+            "points_count": info.points_count,
+            # TTS 依赖平台外部命令（say/ffmpeg），非 macOS 上不可用时
+            # 调用方需要能提前知道，而不是等到生成任务失败才发现。
+            "tts_backend": _tts_backend_status(),
         }
     except Exception as e:
         raise HTTPException(status_code=503, detail=f"服务异常: {str(e)}")

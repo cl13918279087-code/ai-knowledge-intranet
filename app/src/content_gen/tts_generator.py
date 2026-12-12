@@ -13,6 +13,7 @@ import config
 from config import OLLAMA_HOST, TTS_OUTPUT_DIR
 TTS_DIR = str(TTS_OUTPUT_DIR)
 OLLAMA_API_BASE = OLLAMA_HOST
+import platform
 import re
 import shutil
 import subprocess
@@ -24,6 +25,26 @@ import edge_tts
 from datetime import datetime
 from pathlib import Path
 from typing import List, Dict, Optional, Tuple
+
+# ── 平台能力探测 ─────────────────────────────────────────────────────
+# 主路径是 edge-tts（纯 Python，三平台一致）。macOS 的 `say` 只是离线兜底，
+# Windows/Linux 上并不存在；`ffmpeg` 视安装情况而定。以前这些命令是裸调，
+# 在非 macOS 上只会抛 FileNotFoundError 或静默产出空文件。
+IS_DARWIN = platform.system() == "Darwin"
+HAVE_SAY = IS_DARWIN and shutil.which("say") is not None
+HAVE_FFMPEG = shutil.which("ffmpeg") is not None
+
+
+def tts_backend_status() -> Dict[str, object]:
+    """返回当前平台可用的 TTS 后端，供 /api/health 与排障使用。"""
+    return {
+        "platform": platform.system(),
+        "edge_tts": True,  # 模块导入成功即视为可用（纯 Python 实现）
+        "system_say": HAVE_SAY,
+        "ffmpeg": HAVE_FFMPEG,
+        "dialogue_supported": HAVE_FFMPEG,
+    }
+
 
 # 估算速度：中文约 5 字/秒
 CHARS_PER_SECOND = 5.0
@@ -255,6 +276,10 @@ def _say_to_mp3(text: str, voice: str, output_path: str,
         pass
 
     # Fallback: macOS say (AIFF -> MP3)
+    # 非 macOS 没有 `say`，直接放弃兜底而不是抛 FileNotFoundError；
+    # 没有 ffmpeg 也无法从 AIFF 转 MP3，同样视为不可用。
+    if not (HAVE_SAY and HAVE_FFMPEG):
+        return None
     aiff_path = output_path + ".aiff"
     for p in [aiff_path, output_path]:
         if os.path.exists(p):
@@ -379,6 +404,10 @@ class TTSRenderer:
             HOST_VOICE:  "zh-CN-XiaoxiaoNeural",
             GUEST_VOICE: "zh-CN-YunxiNeural",
         }
+        # 后续的声道分离/拼接/响度归一化全部依赖 ffmpeg；
+        # Windows/Linux 未安装时应在入口就说清楚，而不是生成半截文件。
+        if not HAVE_FFMPEG:
+            return None
         left_voice  = EDGE_MAP.get(HOST_VOICE,  "zh-CN-XiaoxiaoNeural")
         right_voice = EDGE_MAP.get(GUEST_VOICE, "zh-CN-YunxiNeural")
         PYTHON_BIN = os.environ.get("AIKB_PYTHON", sys.executable)
@@ -398,7 +427,7 @@ class TTSRenderer:
             voice = left_voice if role == "host" else right_voice
             mp3   = f"{TTS_DIR}/tts_s_{i}.mp3"
             ok    = mk_voice(text, voice, mp3)
-            if not ok:
+            if not ok and HAVE_SAY and HAVE_FFMPEG:
                 aiff = f"{TTS_DIR}/tts_s_{i}.aiff"
                 rv   = HOST_VOICE if role == "host" else GUEST_VOICE
                 subprocess.run(["say", "-v", rv, "-o", aiff, "--", text],
