@@ -22,7 +22,7 @@ TARGET = APP_DIR / "openapi.json"
 # 导出契约不应触碰真实数据目录，也不该加载嵌入模型
 os.environ.setdefault("AIKB_HOME", str(APP_DIR / ".openapi-tmp"))
 os.environ.setdefault("AIKB_AUTH_MODE", "strict")
-os.environ.setdefault("QDRANT_URL", "http://127.0.0.1:6333")
+os.environ.setdefault("QDRANT_URL", "http://127.0.0.1:6333")  # env-scan-allow: 导出契约用的占位地址，不会真连库
 
 sys.path.insert(0, str(SRC_DIR))
 

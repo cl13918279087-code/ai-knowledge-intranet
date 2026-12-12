@@ -153,10 +153,8 @@ async def get_collection_info():
 def download_file(filename: str):
     """下载生成文件。
 
-    修复两个问题：
-    1. 原先直接把用户输入拼进目录，``..%2f`` 可穿越到任意路径；
-    2. 原先完全没有归属校验，任何 can_download 用户能下载他人生成物。
-    现在只接受纯文件名（不含分隔符），再做包含判断与属主校验。
+    只接受纯文件名（不接受路径分隔符），在允许的根目录内解析后
+    再做包含判断与属主校验：无属主前缀的文件仅管理员可下载。
     """
     from security import current_principal
     from artifacts import parse_owner

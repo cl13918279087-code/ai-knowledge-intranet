@@ -9,6 +9,8 @@ import time
 import asyncio
 import xml.etree.ElementTree as ET
 from typing import Optional
+
+from config import API_SELF_BASE
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import struct
@@ -252,7 +254,7 @@ async def summarize_text(text: str, level: str = "short") -> str:
     try:
         async with httpx.AsyncClient(timeout=60.0) as client:
             resp = await client.post(
-                "http://localhost:8081/api/summarize",
+                f"{API_SELF_BASE}/api/summarize",
                 json={"text": text, "level": level}
             )
             if resp.status_code == 200:
@@ -274,7 +276,7 @@ async def synthesize_report(query: str, top_k: int = 5) -> str:
             sources = []
             async with client.stream(
                 "POST",
-                "http://localhost:8081/api/synthesize",
+                f"{API_SELF_BASE}/api/synthesize",
                 json={"query": query, "top_k": top_k, "mode": "hybrid", "include_sources": True}
             ) as resp:
                 if resp.status_code != 200:
@@ -309,7 +311,7 @@ async def search_knowledge(query: str, top_k: int = 5) -> str:
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
             resp = await client.post(
-                "http://localhost:8081/api/search",
+                f"{API_SELF_BASE}/api/search",
                 json={"query": query, "top_k": top_k, "mode": "hybrid"}
             )
             if resp.status_code == 200:
@@ -338,7 +340,7 @@ async def generate_ppt_content(topic: str, top_k: int = 3) -> str:
     try:
         async with httpx.AsyncClient(timeout=120.0) as client:
             resp = await client.post(
-                "http://localhost:8081/api/generate/ppt",
+                f"{API_SELF_BASE}/api/generate/ppt",
                 json={"topic": topic, "query": topic, "top_k": top_k}
             )
             if resp.status_code == 200:
@@ -363,7 +365,7 @@ async def generate_infographic_content(topic: str, layout: str = "article",
     try:
         async with httpx.AsyncClient(timeout=120.0) as client:
             resp = await client.post(
-                "http://localhost:8081/api/generate/infographic",
+                f"{API_SELF_BASE}/api/generate/infographic",
                 json={"topic": topic, "query": topic, "layout": layout,
                       "style": style, "top_k": top_k}
             )
@@ -387,7 +389,7 @@ async def generate_tts_content(topic: str, mode: str = "single", top_k: int = 3)
     try:
         async with httpx.AsyncClient(timeout=120.0) as client:
             resp = await client.post(
-                "http://localhost:8081/api/generate/tts",
+                f"{API_SELF_BASE}/api/generate/tts",
                 json={"query": topic, "mode": mode, "use_knowledge": True, "top_k": top_k}
             )
             if resp.status_code == 200:

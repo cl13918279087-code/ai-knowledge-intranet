@@ -249,7 +249,6 @@ ROUTER_MODULES = (
     "routers.chat",
     "routers.documents",
     "routers.generate",
-    "routers.search_test",
 )
 
 

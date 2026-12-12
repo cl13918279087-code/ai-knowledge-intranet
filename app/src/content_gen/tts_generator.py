@@ -26,7 +26,7 @@ from typing import List, Dict, Tuple
 # Windows/Linux 上并不存在；`ffmpeg` 视安装情况而定。以前这些命令是裸调，
 # 在非 macOS 上只会抛 FileNotFoundError 或静默产出空文件。
 IS_DARWIN = platform.system() == "Darwin"
-HAVE_SAY = IS_DARWIN and shutil.which("say") is not None
+HAVE_SAY = IS_DARWIN and shutil.which("say") is not None  # env-scan-allow: 平台探测本身，就是要判断有没有 say
 HAVE_FFMPEG = shutil.which("ffmpeg") is not None
 
 
@@ -279,7 +279,7 @@ def _say_to_mp3(text: str, voice: str, output_path: str,
     for p in [aiff_path, output_path]:
         if os.path.exists(p):
             os.remove(p)
-    cmd = ["say", "-v", voice, "-o", aiff_path, "--", text]
+    cmd = ["say", "-v", voice, "-o", aiff_path, "--", text]  # env-scan-allow: macOS 专属兜底，调用前已由 HAVE_SAY 守卫
     try:
         r = subprocess.run(cmd, capture_output=True, timeout=60)
         if r.returncode == 0 and os.path.exists(aiff_path):
@@ -425,7 +425,7 @@ class TTSRenderer:
             if not ok and HAVE_SAY and HAVE_FFMPEG:
                 aiff = f"{TTS_DIR}/tts_s_{i}.aiff"
                 rv   = HOST_VOICE if role == "host" else GUEST_VOICE
-                subprocess.run(["say", "-v", rv, "-o", aiff, "--", text],
+                subprocess.run(["say", "-v", rv, "-o", aiff, "--", text],  # env-scan-allow: 同上，已由 HAVE_SAY 守卫
                                capture_output=True, timeout=60)
                 if os.path.exists(aiff):
                     subprocess.run(["ffmpeg", "-y", "-i", aiff,

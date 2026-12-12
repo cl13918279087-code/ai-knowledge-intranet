@@ -370,7 +370,9 @@ def rag_generate_response(query, sources):
     return str(result) if result else ""
 
 # Ollama 工具（修复：gemma4 对 num_predict 敏感，移除并确保 temperature）
-OLLAMA_API_BASE = "http://127.0.0.1:11434"
+from config import OLLAMA_HOST as _OLLAMA_HOST
+
+OLLAMA_API_BASE = _OLLAMA_HOST
 
 def ollama_generate(model: str, prompt: str, **kwargs):
     """同步非流式生成（gemma4 兼容版本）"""

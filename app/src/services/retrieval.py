@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from config import (
     QDRANT_URL, COLLECTION_NAME, LLM_MODEL,
-    TOP_K, BM25_TOP_K, RRF_K, RRF_ALPHA,
+    TOP_K, BM25_TOP_K, RRF_K, RRF_ALPHA, OLLAMA_HOST,
 )
 
 from qdrant_client import QdrantClient
@@ -307,7 +307,7 @@ def _ollama_call(prompt: str, query: str, sources: list):
     }
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
-        "http://127.0.0.1:11434/api/generate",
+        f"{OLLAMA_HOST}/api/generate",
         data=data,
         headers={"Content-Type": "application/json"},
         method="POST",

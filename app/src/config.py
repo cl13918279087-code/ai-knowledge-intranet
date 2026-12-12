@@ -26,7 +26,7 @@ DATA_DIR = Path(os.environ.get("AIKB_DATA_DIR") or paths.data_dir())
 paths.ensure_dirs()
 
 # ============ 向量数据库 ============
-QDRANT_URL = os.environ.get("QDRANT_URL", "http://localhost:6333").rstrip("/")
+QDRANT_URL = os.environ.get("QDRANT_URL", "http://localhost:6333").rstrip("/")  # env-scan-allow: 可被 QDRANT_URL 覆盖的默认值
 COLLECTION_NAME = os.environ.get("COLLECTION_NAME", "ai_knowledge_base")
 
 # ============ 模型 ============
@@ -53,7 +53,13 @@ CHARS_PER_SECOND = float(os.environ.get("AIKB_CHARS_PER_SECOND", "5.0"))
 # ============ API 服务 ============
 API_PORT = int(os.environ.get("API_PORT", "8081"))
 API_HOST = os.environ.get("API_HOST", "0.0.0.0")  # noqa: S104
-OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
+OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")  # env-scan-allow: 默认值即本机 Ollama，可被环境变量覆盖
+
+# 进程内自调用基址（企业微信回调等场景需要回调自身 API）。
+# 以前这里在 6 处写死 localhost:8081，容器部署时必然打错地址。
+API_SELF_BASE = os.environ.get(
+    "AIKB_SELF_BASE", f"http://127.0.0.1:{API_PORT}"
+).rstrip("/")
 
 # ============ 平台信息 ============
 PLATFORM = "windows" if paths.IS_WINDOWS else "macos" if paths.IS_MACOS else "linux"

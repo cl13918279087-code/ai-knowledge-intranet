@@ -1881,7 +1881,7 @@
     },
     "/api/download/{filename}": {
       "get": {
-        "description": "提供文件下载（/tmp 目录下）",
+        "description": "下载生成文件。\n\n只接受纯文件名（不接受路径分隔符），在允许的根目录内解析后\n再做包含判断与属主校验：无属主前缀的文件仅管理员可下载。",
         "operationId": "下载生成文件_api_download__filename__get",
         "parameters": [
           {
@@ -2224,17 +2224,18 @@
     },
     "/api/qa/stream": {
       "post": {
+        "description": "问答流式接口（SSE）",
         "operationId": "qa_stream_api_qa_stream_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "request",
-            "required": true,
-            "schema": {
-              "title": "Request"
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QARequest"
+              }
             }
-          }
-        ],
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -2257,7 +2258,7 @@
         },
         "summary": "Qa Stream",
         "tags": [
-          "测试"
+          "检索"
         ]
       }
     },

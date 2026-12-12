@@ -97,21 +97,10 @@ jobs:
         working-directory: app
         run: python tools/check_frontend_xss.py
 
-      - name: Forbidden path scan
+      - name: Hardcoded environment scan
         working-directory: app
-        shell: bash
-        run: |
-          if grep -rn --include=*.py -E "/Users/[a-z]|/opt/homebrew|\.plist|launchd" src manage.py; then
-            echo "发现硬编码本机路径"; exit 1
-          fi
-          echo "OK"
+        run: python ../tools/scan_env_deps.py
 
-  compose-validate:
-    name: compose config
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
       - name: Validate compose file
         working-directory: app
         run: docker compose -f deploy/docker-compose.yml config > /dev/null && echo "compose OK"
