@@ -25,6 +25,7 @@ class ErrorCode(str, Enum):
     INVALID_TOKEN = "INVALID_TOKEN"              # 401 - 无效Token
     FORBIDDEN = "FORBIDDEN"                      # 403 - 无权限
     INVALID_CREDENTIALS = "INVALID_CREDENTIALS"  # 401 - 认证失败
+    ACCOUNT_LOCKED = "ACCOUNT_LOCKED"            # 429 - 连续失败锁定
 
     # 请求错误 (4xx)
     RATE_LIMITED = "RATE_LIMITED"                # 429 - 请求过于频繁
@@ -52,6 +53,7 @@ ERROR_MESSAGES: Dict[ErrorCode, str] = {
     ErrorCode.INVALID_TOKEN: "无效的访问凭证，请重新登录",
     ErrorCode.FORBIDDEN: "您没有权限执行此操作",
     ErrorCode.INVALID_CREDENTIALS: "用户名或密码错误",
+    ErrorCode.ACCOUNT_LOCKED: "连续登录失败次数过多，账号已临时锁定",
     ErrorCode.RATE_LIMITED: "操作太频繁，请稍后重试",
     ErrorCode.QUERY_TOO_SHORT: "请输入更完整的查询内容",
     ErrorCode.INVALID_REQUEST: "请求参数格式错误",
@@ -74,6 +76,7 @@ ERROR_STATUS_CODES: Dict[ErrorCode, int] = {
     ErrorCode.INVALID_TOKEN: 401,
     ErrorCode.FORBIDDEN: 403,
     ErrorCode.INVALID_CREDENTIALS: 401,
+    ErrorCode.ACCOUNT_LOCKED: 429,
     ErrorCode.RATE_LIMITED: 429,
     ErrorCode.QUERY_TOO_SHORT: 400,
     ErrorCode.INVALID_REQUEST: 400,
@@ -273,11 +276,16 @@ class InvalidTokenError(APIError):
 # ============ 异常转HTTP响应处理器 ============
 async def api_error_handler(request: Request, exc: APIError) -> JSONResponse:
     """FastAPI异常处理器 - 将APIError转换为JSONResponse"""
-    return ErrorResponse.http_response(
+    response = ErrorResponse.http_response(
         code=exc.code,
         message=exc.message,
         details=exc.details
     )
+    # 锁定类错误带 Retry-After，客户端才能按标准退避而不是盲目重试
+    retry_after = getattr(exc, "retry_after", None)
+    if retry_after:
+        response.headers["Retry-After"] = str(int(retry_after))
+    return response
 
 
 async def generic_exception_handler(request: Request, exc: Exception) -> JSONResponse:
@@ -340,3 +348,15 @@ class DegradedMode:
     def is_degraded(cls) -> bool:
         """是否有任何服务处于降级状态"""
         return not (cls._ollama_available and cls._embedding_available and cls._qdrant_available)
+
+
+class AccountLockedError(APIError):
+    """连续登录失败导致的临时锁定。"""
+
+    def __init__(self, retry_after: int):
+        retry_after = max(1, int(retry_after))
+        super().__init__(
+            code=ErrorCode.ACCOUNT_LOCKED,
+            details={"retry_after_seconds": retry_after},
+        )
+        self.retry_after = retry_after

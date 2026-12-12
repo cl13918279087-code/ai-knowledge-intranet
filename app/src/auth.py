@@ -32,6 +32,7 @@ from errors import (
     ErrorResponse,
     UnauthorizedError,
     InvalidCredentialsError,
+    AccountLockedError,
     TokenExpiredError,
     InvalidTokenError
 )
@@ -184,6 +185,14 @@ class UserStore:
         # 用户名 -> User
         self._users: Dict[str, User] = {}
         self._initialized = False
+        # 用户名 -> [连续失败次数, 锁定截止时间(epoch 秒)]
+        # 未注册用户名同样计数，避免"只有存在的账号会被锁定"成为枚举信号
+        self._login_failures: Dict[str, list] = {}
+
+    #: 连续失败多少次后锁定。
+    LOGIN_MAX_FAILURES = int(os.environ.get("AIKB_LOGIN_MAX_FAILURES", "5"))
+    #: 锁定时长（秒）。
+    LOGIN_LOCK_SECONDS = int(os.environ.get("AIKB_LOGIN_LOCK_SECONDS", "900"))
 
     #: PBKDF2-HMAC-SHA256 work factor. Chosen so a single hash costs ~100 ms.
     PBKDF2_ITERATIONS = int(os.environ.get("AIKB_PBKDF2_ITERATIONS", "210000"))
@@ -279,6 +288,40 @@ class UserStore:
             created_at=datetime.now().isoformat()
         )
         return True
+
+    def lock_remaining(self, username: str) -> int:
+        """返回该用户名还需等待的锁定秒数；0 表示未锁定。"""
+        state = self._login_failures.get(username)
+        if not state:
+            return 0
+        locked_until = state[1]
+        now = time.time()
+        if locked_until and locked_until > now:
+            return int(locked_until - now) + 1
+        return 0
+
+    def record_failure(self, username: str) -> int:
+        """记录一次登录失败；达到阈值时开始锁定，返回剩余可试次数。"""
+        state = self._login_failures.setdefault(username, [0, 0.0])
+        now = time.time()
+        # 锁定已过期则重新计数
+        if state[1] and state[1] <= now:
+            state[0] = 0
+            state[1] = 0.0
+        state[0] += 1
+        if state[0] >= self.LOGIN_MAX_FAILURES:
+            state[1] = now + self.LOGIN_LOCK_SECONDS
+            state[0] = 0
+            return 0
+        return self.LOGIN_MAX_FAILURES - state[0]
+
+    def record_success(self, username: str) -> None:
+        """登录成功，清零失败计数。"""
+        self._login_failures.pop(username, None)
+
+    def reset_login_failures(self, username: str) -> None:
+        """管理员解锁/改密后调用。"""
+        self._login_failures.pop(username, None)
 
     def authenticate(self, username: str, password: str) -> Optional[User]:
         """验证用户凭据"""
@@ -570,6 +613,24 @@ def check_permission(user: Optional[TokenData], permission: str) -> bool:
     return ROLE_PERMISSIONS.get(role, {}).get(permission, False)
 
 
+def _audit_login(action: str, username: str, extra: Optional[Dict[str, Any]] = None) -> None:
+    """登录相关审计。审计失败不影响主流程，但必须留下痕迹。"""
+    try:
+        from security import write_audit
+
+        write_audit(
+            {
+                "action": action,
+                "principal": username,
+                "resource": "/api/auth/login",
+                "result": "denied" if action in ("login_failed", "login_locked") else "ok",
+                "detail": extra or {},
+            }
+        )
+    except Exception:  # pragma: no cover - 审计模块缺失不能阻断登录
+        pass
+
+
 # ============ 认证端点 ============
 def create_auth_router():
     """创建认证路由(延迟导入避免循环依赖)"""
@@ -586,10 +647,27 @@ def create_auth_router():
         # 确保默认用户已初始化
         user_store.initialize_default_users()
 
+        # 锁定检查必须在验密之前：锁定期间不再消耗哈希算力，
+        # 也不给出"密码对但被锁"这类额外信息。
+        wait = user_store.lock_remaining(request.username)
+        if wait:
+            _audit_login("login_locked", request.username, {"retry_after": wait})
+            raise AccountLockedError(wait)
+
         user = user_store.authenticate(request.username, request.password)
 
         if user is None:
+            remaining = user_store.record_failure(request.username)
+            _audit_login(
+                "login_failed",
+                request.username,
+                {"remaining_attempts": remaining},
+            )
+            if remaining == 0:
+                raise AccountLockedError(user_store.LOGIN_LOCK_SECONDS)
             raise InvalidCredentialsError()
+
+        user_store.record_success(request.username)
 
         # 创建Token
         token, expires_in = JWTManager.create_access_token(
