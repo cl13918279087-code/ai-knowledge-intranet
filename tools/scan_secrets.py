@@ -124,16 +124,21 @@ def history_scan(entries) -> list:
     ).stdout
     hits = []
     commit = "unknown"
+    path = "?"
+    skipping = False
     for line in log.splitlines():
         if line.startswith("commit "):
             commit = line.split()[1][:12]
             continue
         if line.startswith("diff --git "):
             path = line.split(" b/")[-1]
+            skipping = path == ALLOWLIST.name  # 豁免清单自身不参与历史扫描
             continue
         if not line.startswith("+") or line.startswith("+++"):
             continue
-        scan_text(line[1:], path if "path" in dir() else "?", commit, entries, hits)
+        if skipping:
+            continue
+        scan_text(line[1:], path, commit, entries, hits)
     return hits
 
 
