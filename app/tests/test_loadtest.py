@@ -73,10 +73,14 @@ def stub_server():
 
 
 def _run(args):
+    # Windows 默认用 cp1252 解码子进程输出，而脚本自身按 UTF-8 输出，
+    # 不定编码会直接解码失败并导致 stdout 为 None。
     return subprocess.run(
         [sys.executable, str(TOOL), *args],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         env=dict(os.environ),
         timeout=180,
     )
