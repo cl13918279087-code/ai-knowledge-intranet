@@ -105,6 +105,9 @@ def tree_scan(entries) -> list:
         path = REPO / rel
         if path.suffix.lower() in SKIP_SUFFIXES or not path.is_file():
             continue
+        if path.resolve() == ALLOWLIST.resolve():
+            # 豁免清单本身必然包含被豁免的匹配串，扫它没有意义（会自我命中）
+            continue
         try:
             text = path.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
