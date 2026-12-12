@@ -16,7 +16,8 @@
 
 ```bash
 python manage.py init      # 建目录、生成 .env
-pip install -r requirements.txt
+pip install --require-hashes -r requirements.lock   # 生产/内网部署走哈希锁
+# 开发机可用：pip install -r requirements.txt
 python manage.py check     # 自检
 python manage.py serve     # 启动，默认 8081
 ```
@@ -32,7 +33,8 @@ docker compose -f deploy/docker-compose.yml up -d
 ```text
 app/
 ├── manage.py              跨平台启动器
-├── requirements.txt       锁定依赖
+├── requirements.txt       直接依赖（含版本）
+├── requirements.lock      全量依赖 + sha256 哈希（pip-compile 生成）
 ├── .env.example           环境变量模板
 ├── .dockerignore
 ├── src/

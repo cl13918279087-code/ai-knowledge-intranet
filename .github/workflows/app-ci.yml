@@ -97,6 +97,10 @@ jobs:
         working-directory: app
         run: python tools/check_frontend_xss.py
 
+      - name: Dependency lock static check
+        working-directory: app
+        run: python tools/check_lockfile.py requirements.lock
+
       - name: Hardcoded environment scan
         working-directory: app
         run: python ../tools/scan_env_deps.py
