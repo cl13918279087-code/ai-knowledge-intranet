@@ -27,6 +27,16 @@ os.environ.setdefault("QDRANT_URL", "http://127.0.0.1:6333")  # env-scan-allow: 
 sys.path.insert(0, str(SRC_DIR))
 
 
+
+def _utf8_stdout() -> None:
+    """Windows 控制台默认 cp1252，打印中文/框线字符会抛 UnicodeEncodeError。
+    统一改成 UTF-8 并按需替换不可编码字符，避免门禁因编码问题假失败。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
 def build_spec() -> dict:
     import api_server  # noqa: WPS433 — 必须在上面的 env/sys.path 之后导入
 
@@ -61,4 +71,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    _utf8_stdout()
     raise SystemExit(main())

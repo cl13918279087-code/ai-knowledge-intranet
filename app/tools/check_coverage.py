@@ -37,6 +37,16 @@ MODULE_THRESHOLDS = {
 GLOBAL_FLOOR = 30.0
 
 
+
+def _utf8_stdout() -> None:
+    """Windows 控制台默认 cp1252，打印中文/框线字符会抛 UnicodeEncodeError。
+    统一改成 UTF-8 并按需替换不可编码字符，避免门禁因编码问题假失败。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
 def load(path: Path) -> dict:
     data = json.loads(path.read_text(encoding="utf-8"))
     files = data["files"]
@@ -84,4 +94,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    _utf8_stdout()
     raise SystemExit(main())

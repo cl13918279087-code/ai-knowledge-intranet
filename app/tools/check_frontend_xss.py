@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
 
 APP_DIR = Path(__file__).resolve().parents[1]
@@ -23,6 +24,16 @@ CONCAT = re.compile(r"\+\s*[A-Za-z_$][\w$.\[\]']*")
 TEMPLATE = re.compile(r"\$\{")
 ESCAPED = ("escHtml(", "safeUrl(", "textContent", "renderMarkdown(")
 
+
+
+def _utf8_stdout() -> None:
+    """Windows 控制台默认 cp1252，打印中文/框线字符会抛 UnicodeEncodeError。
+    统一改成 UTF-8 并按需替换不可编码字符，避免门禁因编码问题假失败。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
 
 def load_allowlist() -> set:
     allowed = set()
@@ -71,4 +82,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    _utf8_stdout()
     raise SystemExit(main())
