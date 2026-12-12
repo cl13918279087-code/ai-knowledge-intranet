@@ -111,10 +111,15 @@ jobs:
 
       - name: Generate SBOM (CycloneDX)
         working-directory: app
+        # requirements.txt 含中文注释：Windows 默认 cp1252 打开会抛 charmap 错误，
+        # 导致 cyclonedx-py 静默产出空文件。PYTHONUTF8=1 打开 UTF-8 模式修复。
+        env:
+          PYTHONUTF8: "1"
+          PYTHONIOENCODING: utf-8
         run: |
           python -m pip install --quiet cyclonedx-bom
           cyclonedx-py requirements -i requirements.txt -o sbom.json --of JSON
-          python -c "import json;d=json.load(open('sbom.json'));assert d['components'],'SBOM 为空';print('SBOM components:',len(d['components']))"
+          python -c "import json,os;p='sbom.json';assert os.path.getsize(p)>0,'SBOM 文件为空';d=json.load(open(p,encoding='utf-8'));assert d.get('components'),'SBOM 无组件';print('SBOM components:',len(d['components']))"
 
       - name: Upload SBOM artifact
         uses: actions/upload-artifact@v4
@@ -123,9 +128,14 @@ jobs:
           path: app/sbom.json
           if-no-files-found: error
 
+      # 托管 macOS runner 无 Docker（无嵌套虚拟化），Windows runner 只能跑
+      # Windows 容器，二者都无法校验 Linux compose/Dockerfile，仅在 Linux 执行。
       - name: Validate compose file
+        if: runner.os == 'Linux'
         working-directory: app
         run: docker compose -f deploy/docker-compose.yml config > /dev/null && echo "compose OK"
+
       - name: Validate Dockerfile builds (lint stage only)
+        if: runner.os == 'Linux'
         working-directory: app
         run: docker build --check -f deploy/Dockerfile . || true
