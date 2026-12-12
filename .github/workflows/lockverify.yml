@@ -45,12 +45,14 @@ jobs:
       # 传递依赖扫描：只有真装完才能扫，所以挂在装完后的这一步。
       # 当前只出报告不卡门禁——先观察两周噪声再决定是否升为阻断，
       # 理由见 docs/00-治理/依赖漏洞处置记录.md「后续动作」。
+      # 首轮扫描命中的是 setuptools（构建期工具，随 runner 预装，不在锁内），
+      # 因此扫描前先把它升到修复版本，让报告只反映应用真正带着跑的代码。
       - name: Transitive audit (report only)
         if: always()
         working-directory: app
         continue-on-error: true
         run: |
-          python -m pip install --quiet "pip-audit==2.10.1"
+          python -m pip install --quiet --upgrade pip "setuptools>=84.1.0" "pip-audit==2.10.1"
           python -m pip_audit --local --format json --output transitive-audit.json || true
           python - <<'PY'
           import json, pathlib
