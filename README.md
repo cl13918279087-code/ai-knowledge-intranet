@@ -54,10 +54,9 @@ python manage.py init && python manage.py check && python manage.py serve
 
 ## 许可
 
-本仓库采用**专有许可（Proprietary / All Rights Reserved）**，完整条款见 [LICENSE](LICENSE)。
+本项目采用 [Apache License 2.0](LICENSE) 开源许可。
 
-1. 源码与文档公开可读，可用于学习、评估与内部技术评审。
-2. 未经权利人书面许可，不得复制、修改、分发或用于商业用途。
-3. 提交 PR 即表示同意贡献内容按该许可授权给权利人。
-
-如需商业授权，请通过 Issue 联系。
+1. 可自由使用、修改、分发，包括商业用途。
+2. 分发时需保留 LICENSE 与版权声明，并标注修改过的文件。
+3. 贡献按 Apache-2.0 第 5 条（贡献者许可）授权。
+4. 专利授权已包含在内；许可不提供任何担保。
