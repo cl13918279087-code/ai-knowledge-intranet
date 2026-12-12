@@ -2,7 +2,7 @@
 """
 AI知识库 - 身份认证模块 v0.4.0
 JWT Token 认证 + 用户管理
-向后兼容：默认 allow_all=True（认证功能可选开启）
+向后兼容:默认 allow_all=True(认证功能可选开启)
 """
 import os
 import sys
@@ -83,9 +83,9 @@ JWT_REFRESH_TOKEN_EXPIRE_DAYS = 7  # 7天
 # ============ 用户权限枚举 ============
 class UserRole(str, Enum):
     """用户角色"""
-    ADMIN = "admin"      # 管理员：可上传/删除/下载/搜索
-    EDITOR = "editor"   # 编辑：可上传/下载/搜索
-    VIEWER = "viewer"   # 查看：仅搜索/下载
+    ADMIN = "admin"      # 管理员:可上传/删除/下载/搜索
+    EDITOR = "editor"   # 编辑:可上传/下载/搜索
+    VIEWER = "viewer"   # 查看:仅搜索/下载
 
 
 # ============ 权限定义 ============
@@ -127,6 +127,9 @@ class User:
     created_at: str = field(default_factory=lambda: datetime.now().isoformat())
     last_login: Optional[str] = None
     is_active: bool = True
+    # 令牌版本号:改密、改角色、禁用账号时自增,使已签发的 JWT 立即失效。
+    # 无状态 JWT 本身无法吊销,这是最小代价的吊销机制。
+    token_version: int = 0
 
 
 class TokenPayload(BaseModel):
@@ -135,6 +138,7 @@ class TokenPayload(BaseModel):
     role: str  # 角色
     exp: int  # 过期时间
     iat: int  # 签发时间
+    ver: int = 0  # 令牌版本号,与 User.token_version 不一致即失效
     token_type: str = "access"
 
 
@@ -157,7 +161,7 @@ class RegisterRequest(BaseModel):
     """注册请求"""
     username: str
     password: str
-    role: Optional[str] = "viewer"  # 默认viewer，不允许随意注册admin
+    role: Optional[str] = "viewer"  # 默认viewer,不允许随意注册admin
 
 
 class TokenData(BaseModel):
@@ -166,20 +170,21 @@ class TokenData(BaseModel):
     role: UserRole
     exp: int
     iat: int
+    token_version: int = 0
 
 
-# ============ 用户存储（内存，示例用，生产环境应用数据库）============
+# ============ 用户存储(内存,示例用,生产环境应用数据库)============
 class UserStore:
     """
-    用户存储（内存实现）
+    用户存储(内存实现)
     生产环境应替换为数据库存储
     """
-    
+
     def __init__(self):
         # 用户名 -> User
         self._users: Dict[str, User] = {}
         self._initialized = False
-    
+
     #: PBKDF2-HMAC-SHA256 work factor. Chosen so a single hash costs ~100 ms.
     PBKDF2_ITERATIONS = int(os.environ.get("AIKB_PBKDF2_ITERATIONS", "210000"))
 
@@ -252,11 +257,11 @@ class UserStore:
             return False
         except (ValueError, AttributeError, TypeError):
             return False
-    
+
     def get_user(self, username: str) -> Optional[User]:
         """获取用户"""
         return self._users.get(username)
-    
+
     def create_user(
         self,
         username: str,
@@ -266,7 +271,7 @@ class UserStore:
         """创建用户"""
         if username in self._users:
             return False
-        
+
         self._users[username] = User(
             username=username,
             password_hash=self._hash_password(password),
@@ -274,7 +279,7 @@ class UserStore:
             created_at=datetime.now().isoformat()
         )
         return True
-    
+
     def authenticate(self, username: str, password: str) -> Optional[User]:
         """验证用户凭据"""
         user = self._users.get(username)
@@ -284,29 +289,49 @@ class UserStore:
             return None
         if not self._verify_password(password, user.password_hash):
             return None
-        
+
         # 更新最后登录时间
         user.last_login = datetime.now().isoformat()
         return user
-    
+
     def update_user_role(self, username: str, role: UserRole) -> bool:
-        """更新用户角色"""
+        """更新用户角色。角色变更会吊销已签发令牌(防止旧令牌保留高权限)。"""
         user = self._users.get(username)
         if user is None:
             return False
-        user.role = role
+        if user.role != role:
+            user.role = role
+            user.token_version += 1
         return True
-    
+
     def update_password(self, username: str, new_password: str) -> bool:
-        """Replace a user's password hash. Returns False for unknown users."""
+        """Replace a user's password hash and revoke existing tokens."""
         user = self._users.get(username)
         if user is None:
             return False
         user.password_hash = self._hash_password(new_password)
+        user.token_version += 1
         return True
 
+    def revoke_tokens(self, username: str) -> bool:
+        """吊销某用户全部已签发令牌。"""
+        user = self._users.get(username)
+        if user is None:
+            return False
+        user.token_version += 1
+        return True
+
+    def is_token_current(self, username: str, token_version: int) -> bool:
+        """令牌版本是否仍有效(账号不存在或已禁用均视为无效)。"""
+        user = self._users.get(username)
+        if user is None:
+            return False
+        if not user.is_active:
+            return False
+        return user.token_version == token_version
+
     def list_users(self) -> list:
-        """列出所有用户（不含密码）"""
+        """列出所有用户(不含密码)"""
         return [
             {
                 "username": u.username,
@@ -326,30 +351,33 @@ user_store = UserStore()
 # ============ JWT Token 管理 ============
 class JWTManager:
     """JWT Token管理器"""
-    
+
     @staticmethod
-    def create_access_token(username: str, role: UserRole) -> Tuple[str, int]:
+    def create_access_token(
+        username: str, role: UserRole, token_version: int = 0
+    ) -> Tuple[str, int]:
         """
         创建访问令牌
         Returns: (token, expires_in_seconds)
         """
         if not _JWT_AVAILABLE:
             raise RuntimeError("PyJWT not installed. Run: pip install pyjwt")
-        
+
         now = int(time.time())
         expires = now + JWT_ACCESS_TOKEN_EXPIRE_MINUTES * 60
-        
+
         payload = {
             "sub": username,
             "role": role.value,
             "exp": expires,
             "iat": now,
+            "ver": int(token_version),
             "token_type": "access"
         }
-        
+
         token = jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
         return token, JWT_ACCESS_TOKEN_EXPIRE_MINUTES * 60
-    
+
     @staticmethod
     def decode_token(token: str) -> TokenData:
         """
@@ -358,27 +386,28 @@ class JWTManager:
         """
         if not _JWT_AVAILABLE:
             raise RuntimeError("PyJWT not installed. Run: pip install pyjwt")
-        
+
         try:
             payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
-            
+
             return TokenData(
                 username=payload["sub"],
                 role=UserRole(payload["role"]),
                 exp=payload["exp"],
-                iat=payload["iat"]
+                iat=payload["iat"],
+                token_version=int(payload.get("ver", 0)),
             )
-        
+
         except jwt.ExpiredSignatureError:
             raise TokenExpiredError()
         except jwt.InvalidTokenError as e:
             raise InvalidTokenError(reason=str(e))
         except (KeyError, ValueError) as e:
             raise InvalidTokenError(reason=f"Invalid token payload: {e}")
-    
+
     @staticmethod
     def verify_token(token: str) -> Optional[TokenData]:
-        """验证Token（不抛异常）"""
+        """验证Token(不抛异常)"""
         if not _JWT_AVAILABLE:
             return None
         try:
@@ -388,6 +417,17 @@ class JWTManager:
 
 
 # ============ 认证配置 ============
+def token_still_valid(data: TokenData) -> bool:
+    """令牌版本校验。
+
+    JWT 无状态，本身无法吐销；改密、改角色或禁用账号时递增
+    ``User.token_version``，此处比对后旧令牌立即失效，无需等到 exp。
+    """
+    if data.username == "anonymous":
+        return True
+    return user_store.is_token_current(data.username, data.token_version)
+
+
 class AuthConfig:
     """
     认证配置
@@ -400,7 +440,7 @@ class AuthConfig:
     ALLOW_REGISTER: bool = os.environ.get("AUTH_ALLOW_REGISTER", "false").lower() == "true"
     # 默认未认证用户的角色
     ANONYMOUS_ROLE: UserRole = UserRole.VIEWER
-    
+
     @classmethod
     def is_auth_enabled(cls) -> bool:
         """是否启用了认证"""
@@ -417,29 +457,31 @@ async def get_current_user(
     request: Request = None
 ) -> Optional[TokenData]:
     """
-    获取当前认证用户（可选）
-    
-    - 如果有有效Token：返回TokenData
-    - 如果无Token且认证启用：返回None
-    - 如果无Token且认证关闭（ALLOW_ALL=True）：返回匿名用户
+    获取当前认证用户(可选)
+
+    - 如果有有效Token:返回TokenData
+    - 如果无Token且认证启用:返回None
+    - 如果无Token且认证关闭(ALLOW_ALL=True):返回匿名用户
     """
     if credentials is None:
         # 无Bearer Token
         if AuthConfig.is_auth_enabled():
-            # 认证启用时，无Token返回None
+            # 认证启用时,无Token返回None
             return None
         else:
-            # 认证关闭时，返回匿名用户
+            # 认证关闭时,返回匿名用户
             return TokenData(
                 username="anonymous",
                 role=AuthConfig.ANONYMOUS_ROLE,
                 exp=int(time.time()) + 86400,
                 iat=int(time.time())
             )
-    
+
     # 有Bearer Token，验证它
     try:
         token_data = JWTManager.decode_token(credentials.credentials)
+        if not token_still_valid(token_data):
+            return None
         return token_data
     except TokenExpiredError:
         # Token过期
@@ -469,24 +511,28 @@ async def require_auth(
     credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)
 ) -> TokenData:
     """
-    要求认证（必须提供有效Token）
+    要求认证(必须提供有效Token)
     用于需要强制认证的端点
     """
     if credentials is None:
         raise UnauthorizedError(message="请提供访问令牌")
     
     try:
-        return JWTManager.decode_token(credentials.credentials)
+        data = JWTManager.decode_token(credentials.credentials)
     except TokenExpiredError:
         raise UnauthorizedError(message="登录已过期，请重新登录")
     except InvalidTokenError as e:
         raise UnauthorizedError(message=f"无效的访问令牌: {e.message}")
 
+    if not token_still_valid(data):
+        raise UnauthorizedError(message="登录状态已失效，请重新登录")
+    return data
+
 
 def require_role(*allowed_roles: UserRole):
     """
     要求特定角色
-    用法：@app.get("/admin", dependencies=[Depends(require_role(UserRole.ADMIN))])
+    用法:@app.get("/admin", dependencies=[Depends(require_role(UserRole.ADMIN))])
     """
     async def checker(user: TokenData = Depends(require_auth)):
         if user.role not in allowed_roles:
@@ -501,24 +547,24 @@ def require_role(*allowed_roles: UserRole):
 def check_permission(user: Optional[TokenData], permission: str) -> bool:
     """
     检查用户是否有特定权限
-    
+
     Args:
-        user: 当前用户（可为None或anonymous）
-        permission: 权限名称（如 "can_upload"）
-    
+        user: 当前用户(可为None或anonymous)
+        permission: 权限名称(如 "can_upload")
+
     Returns:
         是否有权限
     """
     if user is None:
         return False
-    
+
     # 匿名用户
     if user.username == "anonymous":
         # 认证关闭时给匿名用户viewer权限
         if not AuthConfig.is_auth_enabled():
             return ROLE_PERMISSIONS[UserRole.VIEWER].get(permission, False)
         return False
-    
+
     # 认证用户
     role = UserRole(user.role.value)
     return ROLE_PERMISSIONS.get(role, {}).get(permission, False)
@@ -526,11 +572,11 @@ def check_permission(user: Optional[TokenData], permission: str) -> bool:
 
 # ============ 认证端点 ============
 def create_auth_router():
-    """创建认证路由（延迟导入避免循环依赖）"""
+    """创建认证路由(延迟导入避免循环依赖)"""
     from fastapi import APIRouter, Depends
-    
+
     router = APIRouter(prefix="/api/auth", tags=["认证"])
-    
+
     @router.post("/login", response_model=LoginResponse)
     async def login(request: LoginRequest):
         """
@@ -539,15 +585,17 @@ def create_auth_router():
         """
         # 确保默认用户已初始化
         user_store.initialize_default_users()
-        
+
         user = user_store.authenticate(request.username, request.password)
-        
+
         if user is None:
             raise InvalidCredentialsError()
-        
+
         # 创建Token
-        token, expires_in = JWTManager.create_access_token(user.username, user.role)
-        
+        token, expires_in = JWTManager.create_access_token(
+            user.username, user.role, user.token_version
+        )
+
         return LoginResponse(
             access_token=token,
             token_type="bearer",
@@ -555,11 +603,11 @@ def create_auth_router():
             role=user.role.value,
             permissions=ROLE_PERMISSIONS[user.role]
         )
-    
+
     @router.post("/register", response_model=Dict[str, Any])
     async def register(request: RegisterRequest):
         """
-        用户注册（可选功能，默认关闭）
+        用户注册(可选功能,默认关闭)
         仅允许注册 viewer 角色
         """
         if not AuthConfig.ALLOW_REGISTER:
@@ -567,36 +615,38 @@ def create_auth_router():
                 "success": False,
                 "message": "注册功能已关闭"
             }
-        
+
         # 初始化默认用户
         user_store.initialize_default_users()
-        
+
         # 验证用户名
         if len(request.username) < 3:
             return {
                 "success": False,
                 "message": "用户名至少需要3个字符"
             }
-        
+
         # 验证密码
         if len(request.password) < 6:
             return {
                 "success": False,
                 "message": "密码至少需要6个字符"
             }
-        
-        # 强制注册为viewer角色（安全考虑）
+
+        # 强制注册为viewer角色(安全考虑)
         role = UserRole.VIEWER
-        
+
         if not user_store.create_user(request.username, request.password, role):
             return {
                 "success": False,
                 "message": "用户名已存在"
             }
-        
+
         # 自动登录
-        token, expires_in = JWTManager.create_access_token(request.username, role)
-        
+        token, expires_in = JWTManager.create_access_token(
+            request.username, role, user_store.get_user(request.username).token_version
+        )
+
         return {
             "success": True,
             "message": "注册成功",
@@ -606,7 +656,7 @@ def create_auth_router():
             "role": role.value,
             "permissions": ROLE_PERMISSIONS[role]
         }
-    
+
     @router.get("/me")
     async def get_current_user_info(
         user: TokenData = Depends(require_auth)
@@ -622,7 +672,7 @@ def create_auth_router():
             "token_exp": user.exp,
             "token_iat": user.iat
         }
-    
+
     @router.post("/change-password")
     async def change_password(
         payload: Dict[str, Any],
@@ -630,9 +680,9 @@ def create_auth_router():
     ):
         """修改本人口令。
 
-        必须校验旧口令，避免令牌泄露后直接改密劫持账号；新口令最短 12 位并
-        拒绝与旧口令相同。改密后旧令牌仍有效直至过期（无状态 JWT 的固有代价），
-        如需即时失效需引入令牌版本号，已记入待办。
+        必须校验旧口令,避免令牌泄露后直接改密劫持账号;新口令最短 12 位并
+        拒绝与旧口令相同。改密后旧令牌仍有效直至过期(无状态 JWT 的固有代价),
+        如需即时失效需引入令牌版本号,已记入待办。
         """
         old_password = str(payload.get("old_password", ""))
         new_password = str(payload.get("new_password", ""))
@@ -658,18 +708,21 @@ def create_auth_router():
         """
         刷新访问令牌
         """
-        token, expires_in = JWTManager.create_access_token(user.username, user.role)
-        
+        current = user_store.get_user(user.username)
+        token, expires_in = JWTManager.create_access_token(
+            user.username, user.role, current.token_version if current else 0
+        )
+
         return {
             "access_token": token,
             "token_type": "bearer",
             "expires_in": expires_in
         }
-    
+
     @router.get("/users", dependencies=[Depends(require_role(UserRole.ADMIN))])
     async def list_users():
-        """列出所有用户（仅管理员）"""
+        """列出所有用户(仅管理员)"""
         user_store.initialize_default_users()
         return {"users": user_store.list_users()}
-    
+
     return router

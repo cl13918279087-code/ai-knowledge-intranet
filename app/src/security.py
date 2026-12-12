@@ -111,13 +111,21 @@ def _bearer_token(request: Request) -> Optional[str]:
 
 def _principal_from_token(token: str) -> Optional[Principal]:
     try:
-        from auth import JWTManager  # imported lazily: needs PyJWT
+        from auth import JWTManager, token_still_valid  # imported lazily: needs PyJWT
     except Exception:
         logger.error("auth module unavailable; cannot validate token")
         return None
     try:
         data = JWTManager.decode_token(token)
     except Exception:
+        return None
+    # 无状态 JWT 无法自行失效；这里必须再比对令牌版本，否则改密/降权后
+    # 旧令牌仍能穿过中间件。
+    try:
+        if not token_still_valid(data):
+            return None
+    except Exception:
+        logger.error("token version check failed; denying")
         return None
     return Principal(username=data.username, role=data.role.value)
 
