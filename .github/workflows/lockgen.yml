@@ -1,0 +1,38 @@
+name: lockgen
+
+# 仅手动触发：在 CI 的干净环境里生成 requirements.lock（带 --hash），
+# 下载工件后提交入库。放在 CI 生成的原因：哈希锁要求把每个依赖的
+# 全部分发文件哈希都写进锁文件，这需要真正下载/解析依赖树，
+# 开发机磁盘不足时无法本地生成，而 CI 每次都是干净环境。
+
+on:
+  workflow_dispatch:
+
+jobs:
+  lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install pip-tools
+        run: python -m pip install --quiet pip-tools==7.7.0
+
+      - name: Compile hash-locked requirements
+        working-directory: app
+        run: |
+          pip-compile --generate-hashes --no-emit-index-url --quiet --output-file requirements.lock requirements.txt
+
+      - name: Sanity check lock file
+        working-directory: app
+        run: python tools/check_lockfile.py requirements.lock
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: requirements-lock
+          path: app/requirements.lock
+          if-no-files-found: error
