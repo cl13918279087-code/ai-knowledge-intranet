@@ -297,6 +297,14 @@ class UserStore:
         user.role = role
         return True
     
+    def update_password(self, username: str, new_password: str) -> bool:
+        """Replace a user's password hash. Returns False for unknown users."""
+        user = self._users.get(username)
+        if user is None:
+            return False
+        user.password_hash = self._hash_password(new_password)
+        return True
+
     def list_users(self) -> list:
         """列出所有用户（不含密码）"""
         return [
@@ -615,6 +623,34 @@ def create_auth_router():
             "token_iat": user.iat
         }
     
+    @router.post("/change-password")
+    async def change_password(
+        payload: Dict[str, Any],
+        user: TokenData = Depends(require_auth),
+    ):
+        """修改本人口令。
+
+        必须校验旧口令，避免令牌泄露后直接改密劫持账号；新口令最短 12 位并
+        拒绝与旧口令相同。改密后旧令牌仍有效直至过期（无状态 JWT 的固有代价），
+        如需即时失效需引入令牌版本号，已记入待办。
+        """
+        old_password = str(payload.get("old_password", ""))
+        new_password = str(payload.get("new_password", ""))
+
+        user_store.initialize_default_users()
+
+        if user_store.authenticate(user.username, old_password) is None:
+            raise HTTPException(status_code=400, detail="原口令不正确")
+        if len(new_password) < 12:
+            raise HTTPException(status_code=400, detail="新口令至少 12 位")
+        if new_password == old_password:
+            raise HTTPException(status_code=400, detail="新口令不能与原口令相同")
+
+        if not user_store.update_password(user.username, new_password):
+            raise HTTPException(status_code=404, detail="用户不存在")
+
+        return {"success": True, "message": "口令已更新"}
+
     @router.post("/refresh")
     async def refresh_token(
         user: TokenData = Depends(require_auth)
