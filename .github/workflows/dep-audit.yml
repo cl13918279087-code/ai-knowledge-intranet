@@ -1,0 +1,63 @@
+name: dep-audit
+
+# 依赖漏洞扫描。只查 requirements.txt 的直接依赖（--no-deps），
+# 不装全量依赖树（torch 那一套要 2GB 且抖），所以几秒就能跑完，
+# 才能做到每次依赖变更 + 每周例行都扫。
+#
+# 扫描结果不是"看一眼就完"：check_audit.py 要求每条漏洞要么已升级消除，
+# 要么在 app/.audit-allowlist.json 里登记理由、责任人、到期日。
+# 没有豁免、豁免过期，这条工作流就是红的。
+
+on:
+  push:
+    paths:
+      - "app/requirements.txt"
+      - "app/.audit-allowlist.json"
+      - "app/tools/check_audit.py"
+      - ".github/workflows/dep-audit.yml"
+  pull_request:
+    paths:
+      - "app/requirements.txt"
+      - "app/.audit-allowlist.json"
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pip-audit
+        run: python -m pip install --quiet "pip-audit==2.10.1"
+
+      - name: Scan pinned dependencies
+        working-directory: app
+        # 有漏洞时 pip-audit 退出码非 0，但我们要的是"报告给门禁判断"，
+        # 所以这里不因退出码中断，是否阻断由下一步决定。
+        continue-on-error: true
+        run: |
+          python -m pip_audit -r requirements.txt --no-deps --format json --output audit.json || true
+          test -s audit.json || echo '{"dependencies": []}' > audit.json
+
+      - name: Enforce allowlist policy
+        working-directory: app
+        run: python tools/check_audit.py --report audit.json --allowlist .audit-allowlist.json
+
+      - name: Upload audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dep-audit-report
+          path: app/audit.json
+          if-no-files-found: warn
+          retention-days: 30

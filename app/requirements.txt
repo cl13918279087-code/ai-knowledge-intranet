@@ -2,11 +2,11 @@
 # 版本锁定，保证三平台解析结果一致；CI 使用同一份文件。
 
 # ---- Web 框架 ----
-fastapi==0.115.0
+fastapi==0.168.0
 uvicorn[standard]==0.30.6
-python-multipart==0.0.12
-starlette==0.38.6
-jinja2==3.1.4
+python-multipart==0.0.34
+starlette==1.10.0
+jinja2==3.1.6
 
 # ---- 数据校验 ----
 pydantic==2.9.2
@@ -15,7 +15,7 @@ pydantic-core==2.23.4
 # ---- 检索与向量 ----
 qdrant-client==1.17.1
 rank-bm25==0.2.2
-sentence-transformers==5.3.0
+sentence-transformers==6.3.0
 numpy==1.26.4
 
 # ---- 中文分词 ----
@@ -26,7 +26,7 @@ pymupdf==1.24.11          # PDF
 openpyxl==3.1.5           # XLSX
 python-docx==1.1.2        # DOCX
 python-pptx==1.0.2        # PPTX
-pillow==10.4.0            # 图片与信息图
+pillow==13.0.0            # 图片与信息图
 
 # ---- 模型推理 ----
 ollama==0.6.1
@@ -35,7 +35,7 @@ ollama==0.6.1
 edge-tts==6.1.12
 
 # ---- 认证与工具 ----
-pyjwt==2.9.0
+pyjwt==2.15.1
 psutil==6.0.0
 httpx==0.27.2
-requests==2.32.3
+requests==2.34.2
