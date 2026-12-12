@@ -13,6 +13,7 @@ WARNING on every request, so the downgrade can never be silent.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -64,6 +65,10 @@ def reset_current_principal(token) -> None:
 # ---------------------------------------------------------------------------
 
 _audit_lock = threading.Lock()
+# 链尾哈希缓存在进程内，避免每写一条都回溯整个文件。
+_last_hash: Optional[str] = None
+_HASH_FIELD_PREV = "prev_hash"
+_HASH_FIELD_SELF = "entry_hash"
 
 
 def audit_path() -> Path:
@@ -72,19 +77,90 @@ def audit_path() -> Path:
     return root / "logs" / "audit.log"
 
 
+def _canonical_hash(record: dict) -> str:
+    """对记录做规范化序列化后取 SHA-256，字段顺序不影响结果。"""
+    canonical = json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _tail_hash(path: Path) -> str:
+    """读取已有日志最后一条的 entry_hash；文件不存在或为空返回空串。"""
+    try:
+        if not path.exists() or path.stat().st_size == 0:
+            return ""
+        with open(path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            # 最后一行通常不到 1KB，多读一点确保拿到完整行
+            back = min(size, 64 * 1024)
+            fh.seek(size - back)
+            chunk = fh.read().decode("utf-8", errors="replace")
+        for line in reversed([ln for ln in chunk.splitlines() if ln.strip()]):
+            try:
+                return str(json.loads(line).get(_HASH_FIELD_SELF, ""))
+            except json.JSONDecodeError:
+                continue
+        return ""
+    except Exception:  # pragma: no cover - defensive
+        return ""
+
+
 def write_audit(entry: dict) -> None:
-    """Append one JSON line. Never raises: auditing must not break serving."""
+    """Append one JSON line chained to the previous entry.
+
+    每条记录带 ``prev_hash`` 与 ``entry_hash``，形成哈希链：删改中间任意一条，
+    后续记录的 prev_hash 就对不上。这不能阻止有写权限的人重建整条链，但能
+    让"改一条不影响其他"的顺手修改留下痕迹，配合异地归档即可发现篡改。
+
+    Never raises: auditing must not break serving.
+    """
+    global _last_hash
     if not AUDIT_ENABLED:
         return
     try:
         path = audit_path()
         path.parent.mkdir(parents=True, exist_ok=True)
-        line = json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n"
         with _audit_lock:
+            if _last_hash is None:
+                _last_hash = _tail_hash(path)
+            record = dict(entry)
+            record[_HASH_FIELD_PREV] = _last_hash
+            record[_HASH_FIELD_SELF] = _canonical_hash(record)
+            line = json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n"
             with open(path, "a", encoding="utf-8") as fh:
                 fh.write(line)
+            _last_hash = str(record[_HASH_FIELD_SELF])
     except Exception:  # pragma: no cover - defensive
         logger.warning("audit write failed", exc_info=True)
+
+
+def verify_audit_chain(path: Optional[Path] = None) -> tuple:
+    """校验审计日志哈希链。返回 (是否完整, 断链行号, 说明)。
+
+    第 1 条记录的 prev_hash 视为锚点（轮转后它指向前一个文件的链尾），
+    从第 2 条开始逐条比对。
+    """
+    target = Path(path) if path else audit_path()
+    if not target.exists():
+        return (True, 0, "日志不存在，视为空链")
+    prev = None
+    with open(target, "r", encoding="utf-8") as fh:
+        for lineno, raw in enumerate(fh, start=1):
+            raw = raw.strip()
+            if not raw:
+                continue
+            try:
+                record = json.loads(raw)
+            except json.JSONDecodeError:
+                return (False, lineno, "记录不是合法 JSON")
+            claimed = record.get(_HASH_FIELD_SELF)
+            body = {k: v for k, v in record.items() if k != _HASH_FIELD_SELF}
+            if _canonical_hash(body) != claimed:
+                return (False, lineno, "记录内容与 entry_hash 不符（被改动）")
+            if prev is not None and record.get(_HASH_FIELD_PREV) != prev:
+                return (False, lineno, "prev_hash 与上一条不衔接（中间被删除或插入）")
+            prev = claimed
+    return (True, 0, "哈希链完整")
 
 
 def _rotate_if_needed() -> None:
