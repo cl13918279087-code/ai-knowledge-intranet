@@ -206,6 +206,11 @@ def hybrid_search(query, top_k=TOP_K, alpha=RRF_ALPHA):
 
 
 # ============ 构建来源列表 ============
+# 检索结果归一逻辑在 hit_normalizer，独立成模块以便脱离 Qdrant/torch 测试
+__all__ = ["normalize_hits", "build_sources"]
+from hit_normalizer import normalize_hits  # noqa: E402
+
+
 def build_sources(results, include_full_text=False, max_chunks_per_doc: int = 1):
     """将检索结果转换为 SearchResponse.SourceDocument 格式（dict list）
     

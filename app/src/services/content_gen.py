@@ -29,7 +29,7 @@ def get_context_for_generation(query: str, top_k: int = TOP_K) -> tuple:
 
 
 # ============ PPT 生成 ============
-def create_ppt(query: str, title: str = None, top_k: int = TOP_K,
+def create_ppt(query: str, title: str | None = None, top_k: int = TOP_K,
                theme: str = "classic") -> dict:
     """
     生成 PPT，从知识库检索内容后用 LLM 解析生成结构化 PPT。
@@ -57,7 +57,7 @@ def create_ppt(query: str, title: str = None, top_k: int = TOP_K,
 
     return {
         "output_path": str(output_path),
-        "filename": output_path.name,
+        "filename": Path(output_path).name,
         "sources": sources,
     }
 
@@ -78,7 +78,7 @@ def create_infographic(query: str, layout: str = "article", style: str = "modern
 
 
 # ============ TTS 生成 ============
-def create_tts(query: str, text: str = None, voice: str = "zh-CN-XiaoxiaoNeural",
+def create_tts(query: str, text: str | None = None, voice: str = "zh-CN-XiaoxiaoNeural",
                with_subtitle: bool = True, top_k: int = TOP_K) -> dict:
     """
     生成 TTS 音频 + 字幕
@@ -124,7 +124,7 @@ def create_tts(query: str, text: str = None, voice: str = "zh-CN-XiaoxiaoNeural"
 
 
 # ============ 播客生成 ============
-def create_podcast(query: str, script: list = None,
+def create_podcast(query: str, script: list | None = None,
                    voice_host: str = "zh-CN-XiaoxiaoNeural",
                    voice_guest: str = "zh-CN-YunxiNeural",
                    with_subtitle: bool = True, top_k: int = TOP_K) -> dict:

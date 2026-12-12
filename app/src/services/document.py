@@ -19,7 +19,7 @@ logger = logging.getLogger("document_service")
 def list_documents() -> list:
     """返回所有文档（按 source 分组）"""
     client = QdrantClient(url=QDRANT_URL)
-    seen = {}
+    seen: dict[str, dict] = {}
     offset = None
     while True:
         results, offset = client.scroll(
@@ -46,9 +46,9 @@ def list_documents() -> list:
 def vectorize_document(
     file_path: Path,
     collection_name=COLLECTION_NAME,
-    original_name: str = None,
-    classification: str = None,
-    owner: str = None,
+    original_name: str | None = None,
+    classification: str | None = None,
+    owner: str | None = None,
 ) -> dict:
     """Vectorize a single file, return processing result.
 

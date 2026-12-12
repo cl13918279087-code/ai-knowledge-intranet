@@ -71,7 +71,8 @@ async def list_documents_paginated(
                 break
 
         # Aggregate by doc_id (source); use doc_title (original filename) for display
-        seen, chunk_counts = {}, {}
+        seen: dict[str, dict] = {}
+        chunk_counts: dict[str, int] = {}
         for rec in results:
             payload = rec.payload or {}
             source = payload.get("source") or payload.get("doc_title") or "unnamed"
@@ -144,7 +145,8 @@ async def list_docs(search: str = ""):
             if offset is None or not page:
                 break
 
-        seen, chunk_counts = {}, {}
+        seen: dict[str, DocListItem] = {}
+        chunk_counts: dict[str, int] = {}
         for rec in results:
             payload = rec.payload or {}
             source = payload.get("source") or payload.get("doc_title") or "未命名"

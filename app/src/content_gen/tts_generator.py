@@ -329,9 +329,9 @@ class TTSRenderer:
         self.pitch = pitch
         self.volume = volume
 
-    def synthesize(self, text: str, output_path: str = None,
-                   voice: str = None,
-                   srt_output_path: str = None) -> str:
+    def synthesize(self, text: str, output_path: str | None = None,
+                   voice: str | None = None,
+                   srt_output_path: str | None = None) -> str:
         """
         同步入口：文本 → MP3 文件 + 可选 SRT 字幕
         """
@@ -358,7 +358,7 @@ class TTSRenderer:
 
         return output_path
 
-    def synthesize_to_bytes(self, text: str, voice: str = None) -> bytes:
+    def synthesize_to_bytes(self, text: str, voice: str | None = None) -> bytes:
         """文本 → MP3 字节流"""
         clean = clean_text_for_speech(text)
         resolved_voice = self.VOICES.get(voice, voice) if voice else self.voice
@@ -381,8 +381,8 @@ class TTSRenderer:
     # ── 双人播客生成 ──────────────────────────────────────────
 
     def synthesize_dialogue(self, script: List[Dict],
-                             output_path: str = None,
-                             srt_output_path: str = None) -> str:
+                             output_path: str | None = None,
+                             srt_output_path: str | None = None) -> str:
         """
         Generates a stereo podcast MP3: host on LEFT channel, guest on RIGHT channel.
         Uses edge-tts for natural prosody. Falls back to macOS say on failure.

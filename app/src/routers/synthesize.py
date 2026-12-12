@@ -13,15 +13,20 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from config import LLM_MODEL
 from schemas import (
     SynthesizeRequest, SynthesizeResponse, SynthesizeSource,
-    get_qdrant_client, semantic_search, bm25_search, hybrid_search,
-    ollama_generate, ollama_generate_stream,
+    get_qdrant_client, ollama_generate, ollama_generate_stream,
 )
-from services.retrieval import filter_noisy_lines
+from hit_normalizer import normalize_hits
+from services.retrieval import (
+    semantic_search, bm25_search, hybrid_search, filter_noisy_lines,
+)
 
 router = APIRouter(prefix="", tags=["合成"])
 
 
-def _build_synth_context(query: str, top_k: int, mode: str):
+def _build_synth_context(query: str, top_k: int | None, mode: str | None):
+    # 两个参数在请求模型里是可选的，取默认值与下游语义保持一致
+    top_k = top_k or 5
+    mode = mode or "hybrid"
     """构建合成上下文"""
     client = get_qdrant_client()
     if mode == "semantic":
@@ -44,19 +49,19 @@ def _build_synth_context(query: str, top_k: int, mode: str):
         return None
 
     context_parts, sources, seen_titles = [], [], set()
-    for item in results[:top_k]:
-        payload = item.payload or {}
-        doc_title = payload.get("source", "未知文档")
+    for item in normalize_hits(results)[:top_k]:
+        payload = item["payload"]
+        doc_title = payload.get("source") or payload.get("doc_title") or "未知文档"
         if doc_title in seen_titles:
             continue
         seen_titles.add(doc_title)
-        text = re.sub(r'\n{3,}', '\n\n', payload.get("text", "")[:500])
+        text = re.sub(r'\n{3,}', '\n\n', str(payload.get("text", ""))[:500])
         text = filter_noisy_lines(text)
         chunk_id = payload.get("chunk_id", 0)
         context_parts.append(f"【{doc_title} (Chunk #{chunk_id})】\n{text}")
         sources.append((
             doc_title, chunk_id,
-            float(item.score),
+            item["score"],
             text[:200]
         ))
 

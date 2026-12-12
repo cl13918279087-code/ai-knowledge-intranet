@@ -241,7 +241,7 @@ class OutputFormatter:
     """统一格式化输出工具"""
 
     @staticmethod
-    def format_output(text: str, format_type: str = "markdown", metadata: dict = None) -> dict:
+    def format_output(text: str, format_type: str = "markdown", metadata: dict | None = None) -> dict:
         """
         将文本格式化为多种输出格式
 
@@ -460,7 +460,7 @@ def task_put(task_id: str, type_: str) -> None:
         }
 
 
-def task_update(task_id: str, status: str, message: str = "", result: dict = None) -> None:
+def task_update(task_id: str, status: str, message: str = "", result: dict | None = None) -> None:
     with _task_lock:
         if task_id in _task_store:
             _task_store[task_id]["status"] = status

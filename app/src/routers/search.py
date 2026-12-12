@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from config import LLM_MODEL
 
 # 直接从 services 层 import，避免 schemas.__getattr__ → api_server 的循环
+from hit_normalizer import normalize_hits
 from services.retrieval import (
     semantic_search, bm25_search, hybrid_search, build_sources,
 )
@@ -202,9 +203,9 @@ async def trace_source(request: TraceRequest):
             results = await asyncio.to_thread(hybrid_search, request.query, request.top_k)
 
         traces = []
-        for item in results:
-            payload = item.get("payload") or {}
-            full_text = payload.get("text", "")
+        for item in normalize_hits(results):
+            payload = item["payload"]
+            full_text = str(payload.get("text", ""))
             keywords = request.query.split()[:3]
             excerpt = full_text[:500]
             for kw in keywords:
@@ -213,10 +214,10 @@ async def trace_source(request: TraceRequest):
                     excerpt = full_text[max(0, idx-50):idx+150]
                     break
             traces.append(SourceTrace(
-                doc_id=item.get("id", ""),
-                doc_title=payload.get("source", "未知文档"),
+                doc_id=item["id"],
+                doc_title=payload.get("source") or payload.get("doc_title") or "未知文档",
                 excerpt=excerpt,
-                score=item.get("vector_score", 0),
+                score=item["vector_score"] or item["score"],
                 mode=request.mode,
             ))
 

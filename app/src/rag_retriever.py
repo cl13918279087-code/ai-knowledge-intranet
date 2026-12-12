@@ -55,7 +55,7 @@ def filter_noisy_lines(text: str) -> str:
     return result.strip()
 
 # ============ 缓存（按可见范围分片，禁止全量共享）============
-_bm25_caches = {}
+_bm25_caches: dict = {}
 _bm25_corpus = None
 
 

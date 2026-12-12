@@ -323,7 +323,7 @@ def _run_tts(task_id: str, request: TTSGenerateRequest) -> None:
             )
             # 生成器内部自行命名，落盘后补上归属前缀，避免产生无主文件
             mp3_path = str(adopt(result["mp3"]))
-            srt_path = adopt(result["srt"]) if result.get("srt") else None
+            srt_path: Path | None = adopt(result["srt"]) if result.get("srt") else None
             response = {
                 "status": "ok", "type": "audio",
                 "filepath": mp3_path,
@@ -355,13 +355,13 @@ def _run_tts(task_id: str, request: TTSGenerateRequest) -> None:
             return
 
         mp3_name = owned_name(f"tts_{ts}.mp3")
-        mp3_path = TTS_OUTPUT_DIR / mp3_name
-        srt_path = TTS_OUTPUT_DIR / owned_name(f"tts_{ts}.srt") if request.with_subtitle else None
+        mp3_out = TTS_OUTPUT_DIR / mp3_name
+        srt_out: Path | None = TTS_OUTPUT_DIR / owned_name(f"tts_{ts}.srt") if request.with_subtitle else None
 
         renderer = TTSRenderer(voice=request.voice)
         renderer.synthesize(
-            text, str(mp3_path),
-            srt_output_path=str(srt_path) if srt_path else None
+            text, str(mp3_out),
+            srt_output_path=str(srt_out) if srt_out else None
         )
 
         response = {

@@ -223,7 +223,7 @@ def chunk_text(text: str, chunk_size: int = CHUNK_SIZE, overlap: int = CHUNK_OVE
 
 # ── 4. 向量化入库 ─────────────────────────────────────────────
 
-def vectorize_file(filename: str, original_name: str = None, classification: str = None, owner: str = None) -> dict:
+def vectorize_file(filename: str, original_name: str | None = None, classification: str | None = None, owner: str | None = None) -> dict:
     """
     Vectorize a single file, return statistics.
     Idempotent: re-upload deletes old chunks first, then re-inserts.
@@ -252,7 +252,9 @@ def vectorize_file(filename: str, original_name: str = None, classification: str
     logger.info(f"[Vectorizer] {filename} → {len(chunks)} chunks, {len(text)} 字符")
 
     # 加载模型（使用共享缓存避免重复加载 470MB 模型）
-    from src.model_cache import get_embedding_model, get_qdrant_client
+    # 必须用扁平导入，与 api_server/retrieval 保持一致；
+    # 写成 src.model_cache 会让同一模块被加载两份，模型缓存各存一份（470MB × 2）
+    from model_cache import get_embedding_model, get_qdrant_client
     from qdrant_client.models import PointStruct
 
     t2 = time.time()

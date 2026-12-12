@@ -61,8 +61,10 @@ def _process_single_file(
         existing = _upload_status.get(filename)
     if existing and existing.get("status") in ("processing", "success"):
         print(f"[_process_single_file][{_threading.current_thread().name}] SKIP (idempotent) filename={filename} status={existing.get('status')}")
-        file_status.upload_status = existing.get("status")
-        file_status.vectorize_status = existing.get("status")
+        # get() 的静态类型是 Any | None，这里落到的字段是 str，需要兜一层
+        _status = str(existing.get("status"))
+        file_status.upload_status = _status
+        file_status.vectorize_status = _status
         file_status.doc_id = filename
         return
 

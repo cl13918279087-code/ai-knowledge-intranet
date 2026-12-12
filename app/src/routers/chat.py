@@ -13,9 +13,16 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from config import LLM_MODEL
 from schemas import (
     ChatRequest, ChatResponse, ChatMessage, ChatSource,
-    get_qdrant_client, semantic_search, bm25_search, hybrid_search,
+    get_qdrant_client,
     _get_or_create_session, _append_message,
     OutputFormatter, ollama_generate,
+)
+# 直接从 services.retrieval 取，不要经 schemas 转发：
+# schemas 里那几个名字是 `= None` 的占位符，靠调用期懒装载，
+# 静态检查会判定 "None" not callable，运行期也得先有人触发装载才行。
+from hit_normalizer import normalize_hits
+from services.retrieval import (
+    semantic_search, bm25_search, hybrid_search,
 )
 
 router = APIRouter(prefix="", tags=["对话"])
@@ -50,18 +57,18 @@ async def chat_session(request: ChatRequest):
             else:
                 results = hybrid_search(request.query, request.top_k)
 
-            for item in results[:request.top_k]:
-                payload = item.payload or {}  # noqa: F841
-                doc_title = getattr(item, "payload", {}).get("source", "未知文档") if hasattr(item, "payload") else item.get("payload", {}).get("source", "未知文档")
+            for item in normalize_hits(results)[:request.top_k]:
+                payload = item["payload"]
+                doc_title = payload.get("source") or payload.get("doc_title") or "未知文档"
                 if doc_title in seen_titles:
                     continue
                 seen_titles.add(doc_title)
-                text = getattr(item.payload, "text", "")[:400] if hasattr(item, "payload") else item.payload.get("text", "")[:400]
-                chunk_id = getattr(item.payload, "chunk_id", 0) if hasattr(item, "payload") else item.payload.get("chunk_id", 0)
+                text = str(payload.get("text", ""))[:400]
+                chunk_id = payload.get("chunk_id", 0)
                 context_parts.append(f"【{doc_title} (Chunk #{chunk_id})】\n{text}")
                 all_sources.append(ChatSource(
                     doc_title=doc_title, chunk_id=chunk_id,
-                    relevance_score=item.score,
+                    relevance_score=item["score"],
                     text_excerpt=text[:150]
                 ))
 
@@ -147,18 +154,18 @@ def chat_stream(request: ChatRequest):
                 else:
                     results = hybrid_search(request.query, request.top_k)
 
-                for item in results[:request.top_k]:
-                    payload = item.payload or {}  # noqa: F841
-                    doc_title = getattr(item, "payload", {}).get("source", "未知文档") if hasattr(item, "payload") else item.get("payload", {}).get("source", "未知文档")
+                for item in normalize_hits(results)[:request.top_k]:
+                    payload = item["payload"]
+                    doc_title = payload.get("source") or payload.get("doc_title") or "未知文档"
                     if doc_title in seen_titles:
                         continue
                     seen_titles.add(doc_title)
-                    text = getattr(item.payload, "text", "")[:400] if hasattr(item, "payload") else item.payload.get("text", "")[:400]
-                    chunk_id = getattr(item.payload, "chunk_id", 0) if hasattr(item, "payload") else item.payload.get("chunk_id", 0)
+                    text = str(payload.get("text", ""))[:400]
+                    chunk_id = payload.get("chunk_id", 0)
                     context_parts.append(f"【{doc_title} (Chunk #{chunk_id})】\n{text}")
                     all_sources.append({
                         "doc_title": doc_title, "chunk_id": chunk_id,
-                        "score": item.get("vector_score", 0)
+                        "score": item["vector_score"] or item["score"]
                     })
 
             session = _get_or_create_session(session_id)
