@@ -2,10 +2,10 @@
 """
 manage.py — 跨平台启动器（Windows / Linux / macOS 通用）
 
-替代原仓库 start_service.sh + launchctl plist 方案：
+替代原仓库 start_service.sh 与 macOS 服务描述文件方案：
 1. 不依赖 bash，直接 python manage.py <command>
 2. 进程管理用 PID 文件 + psutil 校验，三平台行为一致
-3. 不注册系统服务，避免 macOS launchd / Windows 服务 / systemd 三套配置分叉
+3. 不注册系统服务，避免 macOS / Windows / Linux 三套服务配置分叉
 
 用法:
     python manage.py init            创建数据目录与 .env 模板

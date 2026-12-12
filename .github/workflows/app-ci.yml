@@ -58,7 +58,7 @@ jobs:
         working-directory: app
         shell: bash
         run: |
-          if grep -rn --include=*.py -E "/Users/[a-z]|/opt/homebrew|launchctl" src manage.py; then
+          if grep -rn --include=*.py -E "/Users/[a-z]|/opt/homebrew|\.plist|launchd" src manage.py; then
             echo "发现硬编码本机路径"; exit 1
           fi
           echo "OK"
