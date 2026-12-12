@@ -14,3 +14,13 @@ app/src/storage/*.json
 # 系统文件
 .DS_Store
 Thumbs.db
+
+# Cework / agent 本地工作区文件（不入库）
+AGENTS.md
+SOUL.md
+IDENTITY.md
+TOOLS.md
+USER.md
+HEARTBEAT.md
+openclaw-workspace-state.json
+.venv*/
