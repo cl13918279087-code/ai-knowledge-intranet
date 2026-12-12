@@ -32,4 +32,6 @@ files = [
     "src/security_policy.py",
     "src/task_pool.py",
     "src/artifacts.py",
+    "src/security.py",
+    "src/auth.py",
 ]
