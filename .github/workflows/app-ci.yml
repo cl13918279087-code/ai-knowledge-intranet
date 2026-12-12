@@ -1,0 +1,77 @@
+name: app-ci
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "app/**"
+      - ".github/workflows/app-ci.yml"
+  pull_request:
+    paths:
+      - "app/**"
+      - ".github/workflows/app-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / py${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: app/requirements.txt
+
+      - name: Install test dependencies
+        working-directory: app
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest
+
+      - name: Byte-compile all sources
+        working-directory: app
+        run: python -m compileall -q src manage.py
+
+      - name: Cross-platform unit tests
+        working-directory: app
+        env:
+          AIKB_HOME: ${{ runner.temp }}/aikb
+          PYTHONIOENCODING: utf-8
+        run: python -m pytest tests/test_paths.py tests/test_config.py -v
+
+      - name: Forbidden path scan
+        working-directory: app
+        shell: bash
+        run: |
+          if grep -rn --include=*.py -E "/Users/[a-z]|/opt/homebrew|launchctl" src manage.py; then
+            echo "发现硬编码本机路径"; exit 1
+          fi
+          echo "OK"
+
+  compose-validate:
+    name: compose config
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate compose file
+        working-directory: app
+        run: docker compose -f deploy/docker-compose.yml config > /dev/null && echo "compose OK"
+      - name: Validate Dockerfile builds (lint stage only)
+        working-directory: app
+        run: docker build --check -f deploy/Dockerfile . || true

@@ -1,0 +1,16 @@
+# 运行期产物
+__pycache__/
+*.py[cod]
+.venv/
+.venv-port/
+.pytest_cache/
+.env
+
+# 数据与日志
+logs/
+record/
+app/src/storage/*.json
+
+# 系统文件
+.DS_Store
+Thumbs.db

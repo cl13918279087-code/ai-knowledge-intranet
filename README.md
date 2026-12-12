@@ -16,6 +16,8 @@
 ├── SOUL.md / IDENTITY.md    # AI 助手人格与身份
 ├── USER.md / TOOLS.md       # 使用者与环境说明
 ├── CONTRIBUTING.md          # 社区共建模型与贡献流程
+├── app/                     # 跨平台知识库服务代码（Windows / Linux / macOS）
+├── tools/                   # 文档校验脚本
 ├── docs/
 │   ├── 00-治理/             # 共建规范、变更与决策记录
 │   ├── 01-架构/             # 系统架构、技术选型、集成方案
@@ -31,6 +33,16 @@
 1. 阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 了解共建模型。
 2. 从 `docs/templates/知识条目模板.md` 复制模板新建条目。
 3. 开 Issue 提案 → 切分支 → 提交 → 发 PR → 评审合并。
+
+## 运行服务
+
+`app/` 为跨平台服务代码，三平台命令一致：
+
+```bash
+python manage.py init && python manage.py check && python manage.py serve
+```
+
+容器方式：`docker compose -f app/deploy/docker-compose.yml up -d`。部署要点与平台差异见 [跨平台部署手册](docs/03-知识库/跨平台部署手册.md)。
 
 ## 共建方式
 

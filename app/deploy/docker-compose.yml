@@ -1,0 +1,80 @@
+# AI 知识库 — 跨平台 Docker Compose
+# 三平台通用，不含任何宿主机绝对路径
+#
+# 启动:  docker compose -f deploy/docker-compose.yml up -d
+# 日志:  docker compose -f deploy/docker-compose.yml logs -f api
+# 停止:  docker compose -f deploy/docker-compose.yml down
+#
+# 可选环境变量（可在同目录 .env 中定义）:
+#   HF_CACHE_DIR  HuggingFace 模型缓存目录，默认使用命名卷
+#   API_PORT      宿主机端口，默认 8080
+
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.7.4
+    container_name: aikb_qdrant
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant_storage:/qdrant/storage
+    restart: unless-stopped
+    networks:
+      - aikb
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: aikb_api
+    ports:
+      - "${API_PORT:-8080}:8080"
+    environment:
+      AIKB_HOME: /data
+      QDRANT_URL: http://qdrant:6333
+      # Linux 上由 extra_hosts 注入；Docker Desktop 已内置该域名
+      OLLAMA_HOST: ${OLLAMA_HOST:-http://host.docker.internal:11434}
+      COLLECTION_NAME: ${COLLECTION_NAME:-ai_knowledge_base}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      AIKB_EMBEDDING_MODEL: ${AIKB_EMBEDDING_MODEL:-moka-ai/m3e-base}
+    volumes:
+      - aikb_data:/data
+      # 模型缓存：默认命名卷，避免绑定宿主机路径；如需复用本地缓存，
+      # 在 .env 中设置 HF_CACHE_DIR=/your/path 即可覆盖
+      - ${HF_CACHE_DIR:-hf_cache}:/data/models
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - qdrant
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8080/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    networks:
+      - aikb
+
+  frontend:
+    image: nginx:1.27-alpine
+    container_name: aikb_frontend
+    ports:
+      - "${FRONTEND_PORT:-8890}:80"
+    volumes:
+      - ../frontend:/usr/share/nginx/html:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - api
+    restart: unless-stopped
+    networks:
+      - aikb
+
+networks:
+  aikb:
+    driver: bridge
+
+volumes:
+  qdrant_storage:
+  aikb_data:
+  hf_cache:
