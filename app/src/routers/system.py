@@ -139,23 +139,47 @@ async def get_collection_info():
 
 @router.get("/api/download/{filename}", name="下载生成文件")
 def download_file(filename: str):
-    """提供文件下载（/tmp 目录下）"""
-    safe_name = urllib.parse.unquote(filename)
+    """下载生成文件。
+
+    修复两个问题：
+    1. 原先直接把用户输入拼进目录，``..%2f`` 可穿越到任意路径；
+    2. 原先完全没有归属校验，任何 can_download 用户能下载他人生成物。
+    现在只接受纯文件名（不含分隔符），再做包含判断与属主校验。
+    """
+    from security import current_principal
+    from artifacts import parse_owner
+
+    safe_name = os.path.basename(urllib.parse.unquote(filename))
+    if not safe_name or safe_name in (".", "..") or "/" in safe_name or "\\" in safe_name:
+        return JSONResponse(status_code=400, content={"detail": "文件名不合法"})
+
     search_dirs = [
-        str(RUNTIME_DIR),
-        str(GENERATED_FILES_DIR),
-        str(GENERATED_FILES_DIR / "infographics"),
-        str(TTS_OUTPUT_DIR),
+        RUNTIME_DIR,
+        GENERATED_FILES_DIR,
+        GENERATED_FILES_DIR / "infographics",
+        TTS_OUTPUT_DIR,
     ]
     found_path = None
-    for d in search_dirs:
-        candidate = os.path.join(d, safe_name)
-        if os.path.isfile(candidate):
+    for root in search_dirs:
+        root_path = Path(root).resolve()
+        candidate = (root_path / safe_name).resolve()
+        try:
+            candidate.relative_to(root_path)
+        except ValueError:
+            continue
+        if candidate.is_file():
             found_path = candidate
             break
 
     if not found_path:
         return JSONResponse(status_code=404, content={"detail": f"文件不存在: {safe_name}"})
+
+    principal = current_principal()
+    if principal is None:
+        return JSONResponse(status_code=403, content={"detail": "无权访问该文件"})
+    owner = parse_owner(found_path.name)
+    if principal.role != "admin" and owner != principal.username:
+        return JSONResponse(status_code=403, content={"detail": "无权访问该文件"})
 
     ext = os.path.splitext(safe_name)[1].lower()
     mime_map = {
@@ -169,7 +193,7 @@ def download_file(filename: str):
     }
     mime_type = mime_map.get(ext, "application/octet-stream")
     return FileResponse(
-        found_path, filename=safe_name, media_type=mime_type,
+        str(found_path), filename=safe_name, media_type=mime_type,
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{urllib.parse.quote(safe_name)}"}
     )
 
@@ -201,12 +225,17 @@ async def serve_file(path: str):
     if resolved is None:
         return JSONResponse(status_code=404, content={"detail": "文件不存在"})
 
-    # 归属校验：文件属主写在文件名前缀（``<owner>__<name>``），无前缀则仅管理员可读。
+    # 归属校验：文件属主写在文件名前缀（``<owner>__<name>``）。
+    # 无前缀的历史文件按"无主"处理，只有管理员可读 —— 之前的实现里
+    # `owner is None` 会让判断短路成功，任何已登录用户都能读到无主文件。
     from security import current_principal
+    from artifacts import parse_owner
 
     principal = current_principal()
-    owner = resolved.name.split("__", 1)[0] if "__" in resolved.name else None
-    if principal is None or (owner and owner != principal.username and principal.role != "admin"):
+    if principal is None:
+        return JSONResponse(status_code=403, content={"detail": "无权访问该文件"})
+    owner = parse_owner(resolved.name)
+    if principal.role != "admin" and owner != principal.username:
         return JSONResponse(status_code=403, content={"detail": "无权访问该文件"})
 
     filepath = str(resolved)

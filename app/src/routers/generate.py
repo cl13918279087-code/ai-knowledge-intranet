@@ -13,6 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import LLM_MODEL, TTS_OUTPUT_DIR
+from artifacts import owned_name, adopt
 from schemas import (
     PPTGenerateRequest, InfographicGenerateRequest, TTSGenerateRequest,
     ollama_generate, ollama_generate_stream,
@@ -323,8 +324,9 @@ def _run_tts(task_id: str, request: TTSGenerateRequest) -> None:
                 output_dir=str(TTS_OUTPUT_DIR),
                 with_subtitle=request.with_subtitle
             )
-            mp3_path = result["mp3"]
-            srt_path = result.get("srt")
+            # 生成器内部自行命名，落盘后补上归属前缀，避免产生无主文件
+            mp3_path = str(adopt(result["mp3"]))
+            srt_path = adopt(result["srt"]) if result.get("srt") else None
             response = {
                 "status": "ok", "type": "audio",
                 "filepath": mp3_path,
@@ -355,9 +357,9 @@ def _run_tts(task_id: str, request: TTSGenerateRequest) -> None:
             task_update(task_id, "error", "请提供 text 或 query")
             return
 
-        mp3_name = f"tts_{ts}.mp3"
+        mp3_name = owned_name(f"tts_{ts}.mp3")
         mp3_path = TTS_OUTPUT_DIR / mp3_name
-        srt_path = TTS_OUTPUT_DIR / f"tts_{ts}.srt" if request.with_subtitle else None
+        srt_path = TTS_OUTPUT_DIR / owned_name(f"tts_{ts}.srt") if request.with_subtitle else None
 
         renderer = TTSRenderer(voice=request.voice)
         renderer.synthesize(
