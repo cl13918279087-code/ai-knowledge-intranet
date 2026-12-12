@@ -58,9 +58,19 @@ def filter_noisy_lines(text: str) -> str:
     result = re.sub(r'\n{3,}', '\n\n', result)
     return result.strip()
 
-# ============ 缓存 ============
-_bm25_cache = None
+# ============ 缓存（按可见范围分片，禁止全量共享）============
+_bm25_caches = {}
 _bm25_corpus = None
+
+
+def _acl_key():
+    try:
+        from acl import current_or_given
+
+        p = current_or_given()
+        return f"{p.role}:{p.clearance}" if p else "deny"
+    except Exception:
+        return "deny"
 
 def _tokenize(text):
     """中文分词（简单实现）"""
@@ -73,26 +83,36 @@ def _tokenize(text):
         return re.findall(r'[\w]+', text)
 
 def _init_bm25():
-    """初始化BM25索引（从Qdrant加载所有文档）"""
-    global _bm25_cache, _bm25_corpus
-    
-    if _bm25_cache is not None:
-        return _bm25_cache
-    
-    print("[BM25] 正在加载文档构建索引...")
+    """初始化BM25索引（仅加载当前主体有权访问的文档）"""
+    global _bm25_corpus
+
+    key = _acl_key()
+    if _bm25_caches.get(key) is not None:
+        return _bm25_caches[key]
+
+    from acl import search_allowed, to_qdrant_filter
+
+    if not search_allowed():
+        return None
+    scroll_filter = to_qdrant_filter()
+    if scroll_filter is None:
+        raise RuntimeError("权限过滤器不可用（qdrant_client 未安装），已拒绝 BM25 检索")
+
+    print(f"[BM25] 正在加载文档构建索引（范围 {key}）...")
     client = QdrantClient(url=QDRANT_URL)
-    
+
     all_texts = []
     all_ids = []
-    
-    # 使用 scroll API 获取所有文档
+
+    # 使用 scroll API 获取可见范围内的文档
     points, next_page_offset = client.scroll(
         collection_name=COLLECTION_NAME,
         limit=1000,
+        scroll_filter=scroll_filter,
         with_payload=True,
         with_vectors=False
     )
-    
+
     while points:
         for point in points:
             payload = point.payload or {}
@@ -100,7 +120,7 @@ def _init_bm25():
             if text:
                 all_texts.append(text)
                 all_ids.append(point.id)
-        
+
         # 继续滚动获取更多
         if not next_page_offset:
             break
@@ -108,25 +128,26 @@ def _init_bm25():
             collection_name=COLLECTION_NAME,
             limit=1000,
             offset=next_page_offset,
+            scroll_filter=scroll_filter,
             with_payload=True,
             with_vectors=False
         )
-    
+
     if not all_texts:
-        print("[BM25] 警告：未找到任何文档")
-        _bm25_cache = None
+        print("[BM25] 警告：当前可见范围内未找到任何文档")
+        _bm25_caches[key] = None
         _bm25_corpus = []
         return None
-    
+
     # 构建BM25索引
     tokenized_corpus = [_tokenize(text) for text in all_texts]
     bm25 = BM25Okapi(tokenized_corpus)
-    
-    _bm25_cache = bm25
+
+    _bm25_caches[key] = bm25
     _bm25_corpus = list(zip(all_ids, all_texts))
-    
-    print(f"[BM25] 索引构建完成，共 {len(all_texts)} 篇文档")
-    return _bm25_cache
+
+    print(f"[BM25] 索引构建完成（{key}），共 {len(all_texts)} 篇文档")
+    return _bm25_caches[key]
 
 # ============ 向量检索 ============
 def semantic_search(query, top_k=TOP_K, collection_name=COLLECTION_NAME):
@@ -140,9 +161,18 @@ def semantic_search(query, top_k=TOP_K, collection_name=COLLECTION_NAME):
     query_vector = model.encode(query).tolist()
     
     # 向量检索
+    from acl import search_allowed, to_qdrant_filter
+
+    if not search_allowed():
+        return []
+    query_filter = to_qdrant_filter()
+    if query_filter is None:
+        raise RuntimeError("权限过滤器不可用（qdrant_client 未安装），已拒绝本次检索")
+
     results = client.query_points(
         collection_name=collection_name,
         query=query_vector,
+        query_filter=query_filter,
         limit=top_k,
     ).points
     

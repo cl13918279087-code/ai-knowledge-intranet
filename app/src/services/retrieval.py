@@ -56,88 +56,84 @@ def _tokenize(text: str):
     return [w for w in _jieba_mod.cut(text) if w.strip() and len(w) > 1]
 
 
-_bm25_cache = {
-    "index": None, "docs": [], "tokenized": [],
-    "init_done": threading.Event(), "init_lock": threading.Lock(),
-}
-_bm25_init_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="bm25-init")
+# BM25 索引按「主体可见范围」分别构建并缓存。
+# 绝不能维护一份全量语料索引：稀疏检索同样会返回无权访问的正文。
+_bm25_caches: dict = {}
+_bm25_guard = threading.Lock()
 
 
-def _init_bm25_async():
-    """后台线程：初始化 BM25 索引（从 Qdrant 全量数据，不阻塞主线程）"""
-    def _do_init():
-        t0 = time_module.time()
-        print(f"[BM25] 后台初始化开始（{time_module.strftime('%H:%M:%S')}）...", flush=True)
-        client = QdrantClient(url=QDRANT_URL)
-        all_texts = []
-        batch_size = 1000
-        offset = None
-        while True:
-            results, offset = client.scroll(
-                COLLECTION_NAME, limit=batch_size, offset=offset,
-                with_payload=True, with_vectors=False
-            )
-            for rec in results:
-                payload = rec.payload or {}
-                text = payload.get("text", "")
-                if text:
-                    all_texts.append(text)
-            if offset is None or not results:
-                break
-        print(f"[BM25] Qdrant 读取 {len(all_texts)} 篇文档，分词中...", flush=True)
-        tokenized = [_tokenize(t) for t in all_texts]
-        print(f"[BM25] 分词完成，构造索引...", flush=True)
-        if tokenized:
-            _bm25_cache["index"] = BM25Okapi(tokenized)
-            _bm25_cache["docs"] = all_texts
-            _bm25_cache["tokenized"] = tokenized
-        print(f"[BM25] 后台初始化完成（{time_module.time()-t0:.1f}s）", flush=True)
-        _bm25_cache["init_done"].set()
+def _cache_key(principal=None) -> str:
+    from acl import current_or_given
 
-    _bm25_init_executor.submit(_do_init)
+    p = current_or_given(principal)
+    return f"{p.role}:{p.clearance}" if p else "deny"
 
 
-def _init_bm25():
-    """返回 BM25 缓存（确保初始化完成，首次触发后台初始化）"""
-    if _bm25_cache["index"] is None and not _bm25_cache["init_done"].is_set():
-        # 尝试加锁（防止并发触发）
-        acquired = _bm25_cache["init_lock"].acquire(blocking=False)
-        if acquired:
-            if _bm25_cache["index"] is None and not _bm25_cache["init_done"].is_set():
-                # 同步初始化（极少发生，仅在后台线程未启动时）
-                t0 = time_module.time()
-                print(f"[BM25] 同步初始化（{time_module.strftime('%H:%M:%S')}）...", flush=True)
-                client = QdrantClient(url=QDRANT_URL)
-                all_texts = []
-                batch_size = 1000
-                offset = None
-                while True:
-                    results, offset = client.scroll(
-                        COLLECTION_NAME, limit=batch_size, offset=offset,
-                        with_payload=True, with_vectors=False
-                    )
-                    for rec in results:
-                        payload = rec.payload or {}
-                        text = payload.get("text", "")
-                        if text:
-                            all_texts.append(text)
-                    if offset is None or not results:
-                        break
-                tokenized = [_tokenize(t) for t in all_texts]
-                if tokenized:
-                    _bm25_cache["index"] = BM25Okapi(tokenized)
-                    _bm25_cache["docs"] = all_texts
-                    _bm25_cache["tokenized"] = tokenized
-                print(f"[BM25] 同步初始化完成（{time_module.time()-t0:.1f}s）", flush=True)
-                _bm25_cache["init_done"].set()
-                _bm25_cache["init_lock"].release()
-                return _bm25_cache
-            _bm25_cache["init_lock"].release()
+def _empty_cache() -> dict:
+    return {"index": None, "docs": [], "tokenized": [], "init_done": threading.Event()}
 
-    # 等待后台初始化完成（超时120s）
-    if not _bm25_cache["init_done"].is_set():
-        _bm25_cache["init_done"].wait(timeout=120)
-    return _bm25_cache
+
+def _build_index(cache_key: str, principal=None) -> dict:
+    """按可见范围从 Qdrant 拉取语料并构建 BM25 索引（带过滤）。"""
+    from acl import search_allowed, to_qdrant_filter
+
+    cache = _bm25_caches.setdefault(cache_key, _empty_cache())
+    if cache["init_done"].is_set():
+        return cache
+
+    if not search_allowed(principal):
+        cache["init_done"].set()
+        return cache
+
+    query_filter = to_qdrant_filter(principal)
+    if query_filter is None:
+        raise RuntimeError("权限过滤器不可用（qdrant_client 未安装），已拒绝 BM25 检索")
+
+    t0 = time_module.time()
+    client = QdrantClient(url=QDRANT_URL)
+    all_texts = []
+    offset = None
+    while True:
+        results, offset = client.scroll(
+            COLLECTION_NAME,
+            limit=1000,
+            offset=offset,
+            scroll_filter=query_filter,
+            with_payload=True,
+            with_vectors=False,
+        )
+        for rec in results:
+            payload = rec.payload or {}
+            text = payload.get("text", "")
+            if text:
+                all_texts.append(text)
+        if offset is None or not results:
+            break
+
+    tokenized = [_tokenize(t) for t in all_texts]
+    if tokenized:
+        cache["index"] = BM25Okapi(tokenized)
+        cache["docs"] = all_texts
+        cache["tokenized"] = tokenized
+    cache["init_done"].set()
+    print(
+        f"[BM25] 范围 {cache_key} 索引完成：{len(all_texts)} 块，"
+        f"{time_module.time() - t0:.1f}s",
+        flush=True,
+    )
+    return cache
+
+
+def _init_bm25(principal=None) -> dict:
+    """返回当前主体可见范围内的 BM25 缓存（未构建则同步构建一次）。"""
+    key = _cache_key(principal)
+    cache = _bm25_caches.get(key)
+    if cache is None or not cache["init_done"].is_set():
+        with _bm25_guard:
+            cache = _bm25_caches.get(key)
+            if cache is None or not cache["init_done"].is_set():
+                cache = _build_index(key, principal)
+    return cache
 
 
 # ============ 向量检索 ============
@@ -146,9 +142,21 @@ def semantic_search(query, top_k=TOP_K, collection_name=COLLECTION_NAME):
     client = get_qdrant_client()
     query_vec = model.encode(query).tolist()
 
+    # 权限过滤在检索前完成：检索不到的文档不会进入上下文、日志或提示词。
+    from acl import search_allowed, to_qdrant_filter
+
+    if not search_allowed():
+        return []
+    query_filter = to_qdrant_filter()
+    if query_filter is None:
+        raise RuntimeError(
+            "权限过滤器不可用（qdrant_client 未安装），已拒绝本次检索"
+        )
+
     qr = client.query_points(
         collection_name=collection_name,
         query=query_vec,
+        query_filter=query_filter,
         limit=top_k,
         with_payload=True,
         with_vectors=False,
@@ -157,8 +165,8 @@ def semantic_search(query, top_k=TOP_K, collection_name=COLLECTION_NAME):
 
 
 # ============ BM25 检索 ============
-def bm25_search(query, top_k=BM25_TOP_K):
-    cache = _init_bm25()
+def bm25_search(query, top_k=BM25_TOP_K, principal=None):
+    cache = _init_bm25(principal)
     bm25 = cache["index"]
     if bm25 is None:
         return []
@@ -337,5 +345,6 @@ def _make_hit(sparse_result: dict):
     )
 
 
-# ============ 启动时触发 BM25 后台初始化 ============
-_init_bm25_async()
+# ============ 启动时不再预建全量索引 ============
+# 旧实现在导入时构建全量 BM25，等价于把整个语料泄露给任何调用方。
+# 现改为按主体可见范围懒加载（_init_bm25），不做任何全量预热。

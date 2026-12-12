@@ -47,12 +47,25 @@ def list_documents() -> list:
 
 
 # ============ 向量化单个文件 ============
-def vectorize_document(file_path: Path, collection_name=COLLECTION_NAME, original_name: str = None) -> dict:
+def vectorize_document(
+    file_path: Path,
+    collection_name=COLLECTION_NAME,
+    original_name: str = None,
+    classification: str = None,
+    owner: str = None,
+) -> dict:
+    """Vectorize a single file, return processing result.
+
+    ``classification`` and ``owner`` are written onto every chunk so that
+    retrieval can filter by clearance before searching.
     """
-    Vectorize a single file, return processing result.
-    """
-    logger.info(f"Vectorizing: {file_path}")
-    result = vectorize_file(file_path.name, original_name=original_name)
+    logger.info(f"Vectorizing: {file_path} classification={classification} owner={owner}")
+    result = vectorize_file(
+        file_path.name,
+        original_name=original_name,
+        classification=classification,
+        owner=owner,
+    )
     logger.info(f"Vectorized: {file_path}, chunks: {result.get('chunk_count', 0)}")
     return result
 

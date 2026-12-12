@@ -225,7 +225,7 @@ def chunk_text(text: str, chunk_size: int = CHUNK_SIZE, overlap: int = CHUNK_OVE
 
 # ── 4. 向量化入库 ─────────────────────────────────────────────
 
-def vectorize_file(filename: str, original_name: str = None) -> dict:
+def vectorize_file(filename: str, original_name: str = None, classification: str = None, owner: str = None) -> dict:
     """
     Vectorize a single file, return statistics.
     Idempotent: re-upload deletes old chunks first, then re-inserts.
@@ -290,6 +290,24 @@ def vectorize_file(filename: str, original_name: str = None) -> dict:
     logger.info(f"[Vectorizer] 删除旧版本: {deleted} chunks")
 
     # ── 批量 Upsert ──────────────────────────────────────────
+    # 每个块携带分类与 ACL 标记，检索前据此过滤。
+    from acl import ingest_metadata
+
+    try:
+        acl_metadata = ingest_metadata(classification=classification, owner=owner)
+    except PermissionError:
+        # 上传者无权设置该密级：降级到其自身可授范围上限，并记录。
+        from security_policy import ROLE_UPLOAD_CEILING
+        from acl import current_or_given
+
+        principal = current_or_given()
+        ceiling = ROLE_UPLOAD_CEILING[principal.role] if principal else "internal"
+        acl_metadata = ingest_metadata(classification=ceiling, owner=owner)
+        print(
+            f"[vectorize_file] 分类降级：请求 {classification} → {ceiling}",
+            flush=True,
+        )
+
     points_batch = []
     for i, chunk in enumerate(chunks):
         chunk_hash = hashlib.md5(f"{filename}_{i}_{chunk[:80]}".encode()).hexdigest()
@@ -304,6 +322,7 @@ def vectorize_file(filename: str, original_name: str = None) -> dict:
                 "total_chunks": len(chunks),
                 "file_type": type_label,
                 "ocr": type_label in ("PNG", "JPG", "JPEG", "GIF", "BMP", "WEBP"),
+                **acl_metadata,
             }
         )
         points_batch.append(point)

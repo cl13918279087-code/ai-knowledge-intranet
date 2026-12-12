@@ -68,27 +68,17 @@ from errors import (
 )
 from middleware import RateLimitMiddleware, rate_limiter
 
-# Auth模块（可选，PyJWT未安装时降级）
-_AUTH_AVAILABLE = False
-_auth_placeholder = type('obj', (object,), {
-    'get_current_user': lambda *args, **kwargs: None,
-    'require_permission': lambda *args, **kwargs: (lambda *a, **kw: None),
-    'log_action': lambda *args, **kwargs: None,
-    'create_auth_router': lambda: None,
-    'TokenData': type('TokenData', (), {'role': None}),
-    'AuthConfig': type('AuthConfig', (), {
-        'is_auth_enabled': lambda: False,
-        'ALLOW_ALL': True
-    }),
-})()
-
+# Auth模块（必需，缺失即拒绝启动：绝不降级为匿名）
 try:
     from auth import create_auth_router, get_current_user, TokenData, AuthConfig, user_store
     from permissions import require_permission, log_action
     _AUTH_AVAILABLE = True
-except Exception:
-    # 认证模块加载失败（PyJWT未安装或其他错误），使用降级实现
-    pass
+except Exception as exc:  # pragma: no cover
+    raise RuntimeError(
+        "Authentication module failed to load. The service refuses to start "
+        "rather than serve anonymous traffic. Install PyJWT (pip install pyjwt) "
+        f"and restart. Original error: {exc}"
+    ) from exc
 
 # ============ Prompt注入防护 ============
 def sanitize_prompt_input(text: str, max_length: int = 2000) -> str:
@@ -209,9 +199,9 @@ def ollama_generate(model: str, prompt: str, **kwargs):
 
 # ============ FastAPI应用 ============
 app = FastAPI(
-    title="AI知识库检索API",
-    version="0.5.6",
-    description="Phase 3 v0.4.0 - 支持检索/问答/摘要/合成/会话/认证"
+    title="通用知识库检索API",
+    version="0.8.0",
+    description="通用知识库 v0.8.0 - 检索/问答/摘要/合成/会话，默认拒绝的认证与权限控制"
 )
 
 # 注册异常处理器
@@ -225,7 +215,6 @@ app.add_middleware(RateLimitMiddleware, enabled=_rate_limit_enabled)
 if _AUTH_AVAILABLE:
     auth_router = create_auth_router()
     app.include_router(auth_router)
-
 # 注册企业微信回调路由
 try:
     from channels.wecom_callback import router as wecom_router
@@ -247,6 +236,12 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# 安全中间件必须最后注册（Starlette 中后注册的中间件在最外层），
+# 保证认证/鉴权先于限流、CORS 与业务路由执行，且默认拒绝。
+from security import SecurityMiddleware
+
+app.add_middleware(SecurityMiddleware)
 
 # ============ 路由注册（延迟到 startup 避免循环依赖）============
 

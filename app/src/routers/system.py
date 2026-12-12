@@ -176,12 +176,40 @@ def download_file(filename: str):
 
 @router.get("/api/files/{path:path}", name="预览生成文件")
 async def serve_file(path: str):
-    """预览/下载 /tmp 下生成的文件（安全限制，禁止目录穿越）"""
-    import os
-    safe_dir = "/tmp"
-    filepath = os.path.realpath(os.path.join(safe_dir, urllib.parse.unquote(path)))
-    if not filepath.startswith(safe_dir):
+    """预览/下载生成文件。
+
+    仅限 ``$AIKB_HOME/generated`` 与 ``$AIKB_HOME/tts`` 两个根目录，且使用
+    路径包含判断而非字符串前缀判断（``/tmpfoo`` 不再能冒充 ``/tmp``）。
+    访问者必须是文件归属用户或管理员。
+    """
+    allowed_roots = [GENERATED_FILES_DIR, TTS_OUTPUT_DIR]
+    decoded = urllib.parse.unquote(path)
+    if decoded.startswith(("/", "\\")) or ".." in decoded.split("/"):
         return JSONResponse(status_code=403, content={"detail": "禁止访问"})
+
+    resolved = None
+    for root in allowed_roots:
+        candidate = (Path(root) / decoded).resolve()
+        try:
+            candidate.relative_to(Path(root).resolve())
+        except ValueError:
+            continue
+        if candidate.is_file():
+            resolved = candidate
+            break
+
+    if resolved is None:
+        return JSONResponse(status_code=404, content={"detail": "文件不存在"})
+
+    # 归属校验：文件属主写在文件名前缀（``<owner>__<name>``），无前缀则仅管理员可读。
+    from security import current_principal
+
+    principal = current_principal()
+    owner = resolved.name.split("__", 1)[0] if "__" in resolved.name else None
+    if principal is None or (owner and owner != principal.username and principal.role != "admin"):
+        return JSONResponse(status_code=403, content={"detail": "无权访问该文件"})
+
+    filepath = str(resolved)
     if not os.path.isfile(filepath):
         return JSONResponse(status_code=404, content={"detail": "文件不存在"})
 

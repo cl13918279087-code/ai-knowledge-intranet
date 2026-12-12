@@ -300,32 +300,17 @@ class PermissionGuard:
         path: str,
         user: Optional[TokenData]
     ) -> tuple[bool, Optional[str]]:
+        """Deprecated: 委托给 security_policy.authorize，保证只有一处判定逻辑。
+
+        历史实现"未登记权限即放行"，是最典型的 fail-open；此处改为统一走
+        显式策略表，未登记端点直接拒绝。
         """
-        检查端点权限
-        Returns: (is_allowed, denied_reason)
-        """
-        required_perms = get_required_permissions(method, path)
-        
-        # 无权限要求
-        if not required_perms:
-            return True, None
-        
-        # 无用户
-        if user is None:
-            if AuthConfig.is_auth_enabled():
-                return False, "UNAUTHORIZED"
-            # 认证关闭时给匿名viewer权限
-            return any(
-                ROLE_PERMISSIONS[UserRole.VIEWER].get(p, False)
-                for p in required_perms
-            ), None
-        
-        # 检查权限
-        role = UserRole(user.role.value)
-        role_perms = ROLE_PERMISSIONS.get(role, {})
-        
-        for perm in required_perms:
-            if not role_perms.get(perm, False):
-                return False, f"FORBIDDEN:{perm}"
-        
-        return True, None
+        from security_policy import Principal, authorize
+
+        principal = None
+        if user is not None:
+            role = getattr(user.role, "value", user.role)
+            principal = Principal(getattr(user, "username", "unknown"), str(role))
+
+        allowed, reason = authorize(principal, method, path)
+        return allowed, None if allowed else reason

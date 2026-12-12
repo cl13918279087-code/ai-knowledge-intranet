@@ -187,7 +187,49 @@ _vectorize_locks: dict[str, threading.Lock] = {}
 _vectorize_locks_lock = threading.Lock()   # 保护 _vectorize_locks 字典
 
 
-def _bg_vectorize(file_path, doc_id, original_name):
+def _magic_matches(ext: str, content: bytes) -> bool:
+    """Check the leading bytes for formats where a signature is well defined.
+
+    Formats without a reliable magic number (``.md``, ``.txt``, ``.xls``) are
+    accepted; the point of this gate is to reject an executable or an archive
+    renamed to ``.pdf``, not to build a full DLP engine.
+    """
+    signatures = {
+        ".pdf": (b"%PDF-",),
+        ".png": (b"\x89PNG\r\n\x1a\n",),
+        ".jpg": (b"\xff\xd8\xff",),
+        ".jpeg": (b"\xff\xd8\xff",),
+        ".gif": (b"GIF87a", b"GIF89a"),
+        ".webp": (b"RIFF",),
+        ".docx": (b"PK\x03\x04",),
+        ".xlsx": (b"PK\x03\x04",),
+        ".pptx": (b"PK\x03\x04",),
+        ".doc": (b"\xd0\xcf\x11\xe0",),
+    }
+    expected = signatures.get(ext)
+    if not expected:
+        return True
+    return content.startswith(expected)
+
+
+def _grant_classification(requested, principal, doc_id: str) -> str:
+    """Clamp the requested classification to the uploader's ceiling."""
+    from security_policy import ROLE_UPLOAD_CEILING, CLASSIFICATION_LEVEL, _norm_classification
+
+    wanted = _norm_classification(requested)
+    if principal is None:
+        return "internal"
+    ceiling = ROLE_UPLOAD_CEILING[principal.role]
+    if CLASSIFICATION_LEVEL[wanted] > CLASSIFICATION_LEVEL[ceiling]:
+        print(
+            f"[upload] {doc_id} 分类降级：{wanted} → {ceiling}（上传者 {principal.username}/{principal.role}）",
+            flush=True,
+        )
+        return ceiling
+    return wanted
+
+
+def _bg_vectorize(file_path, doc_id, original_name, classification="internal", owner=None):
     """后台线程：向量化，成功/失败写入 _upload_status。"""
     import sys, traceback as _tb
     # ── 获取 per-doc-id 独占锁 ──
@@ -221,7 +263,12 @@ def _bg_vectorize(file_path, doc_id, original_name):
             _upload_status[doc_id] = {"status": "processing", "chunks": 0, "error": ""}
         print(f"[_bg_vectorize] thread={threading.current_thread().name} calling vectorize_document for {doc_id}", flush=True)
         sys.stderr.write(f"[_bg_vectorize] thread={threading.current_thread().name} calling vectorize_document for {doc_id}\n"); sys.stderr.flush()
-        result = vectorize_document(file_path, original_name=original_name)
+        result = vectorize_document(
+            file_path,
+            original_name=original_name,
+            classification=classification,
+            owner=owner,
+        )
         print(f"[_bg_vectorize] thread={threading.current_thread().name} SUCCESS doc_id={doc_id} chunks={result.get('chunks', 0)}", flush=True)
         sys.stderr.write(f"[_bg_vectorize] thread={threading.current_thread().name} SUCCESS doc_id={doc_id} chunks={result.get('chunks', 0)}\n"); sys.stderr.flush()
         with _upload_status_lock:
@@ -274,10 +321,16 @@ async def get_upload_status(doc_id: str):
 
 
 @router.post("/api/docs/upload", name="上传文档")
-async def upload_document(file: UploadFile = File(..., max_size=50 * 1024 * 1024)):
+async def upload_document(
+    file: UploadFile = File(..., max_size=50 * 1024 * 1024),
+    classification: str = "internal",
+):
     """
     Upload and process a document (PDF/TXT/MD/DOCX), max 50MB.
     Vectorization runs asynchronously in background; poll GET /api/docs/upload/status/{doc_id}.
+
+    `classification` must not exceed the uploader's clearance; a higher value is
+    downgraded and the event is recorded rather than silently accepted.
     """
     if not file.filename:
         return JSONResponse(status_code=400, content={"detail": "未提供文件名"})
@@ -290,11 +343,20 @@ async def upload_document(file: UploadFile = File(..., max_size=50 * 1024 * 1024
         return JSONResponse(status_code=400,
                             content={"detail": f"不支持的文件类型: {ext}，支持: pdf, txt, md, docx, xlsx, xls, pptx"})
 
-    # ── 幂等检查：基于文件内容 hash 识别重复上传（原子化 check-and-set） ──
+    # ── 幂等检查：基于文件内容 SHA-256 识别重复上传 ──
+    # 不能用内置 hash()：它按进程随机加盐，重启后 doc_id 全部变化。
     content = await file.read()
     file_size = len(content)
-    content_hash = hash(content)
-    hash_based_doc_id = f"{abs(content_hash):016x}{ext}"
+
+    # ── 内容嗅探：扩展名可伪造，必须校验魔数 ──
+    if not _magic_matches(ext, content):
+        return JSONResponse(
+            status_code=400,
+            content={"detail": f"文件内容与扩展名 {ext} 不符，已拒绝"},
+        )
+
+    content_hash = hashlib.sha256(content).hexdigest()
+    hash_based_doc_id = f"{content_hash[:32]}{ext}"
     dest_path = DOCUMENTS_DIR / hash_based_doc_id
 
     # 原子化检查 + 写入 processing 状态，防止并发 race condition
@@ -329,8 +391,18 @@ async def upload_document(file: UploadFile = File(..., max_size=50 * 1024 * 1024
             import shutil
             shutil.copy2(file_path, dest_path)
 
+        from security import current_principal
+
+        principal = current_principal()
+        owner = principal.username if principal else "system"
+        granted = _grant_classification(classification, principal, hash_based_doc_id)
+
         # 在锁内启动线程，保证同一 doc_id 不会同时启动两个向量化线程
-        t = threading.Thread(target=_bg_vectorize, args=(dest_path, hash_based_doc_id, file.filename), daemon=True)
+        t = threading.Thread(
+            target=_bg_vectorize,
+            args=(dest_path, hash_based_doc_id, file.filename, granted, owner),
+            daemon=True,
+        )
         t.start()
         return {
             "doc_id": hash_based_doc_id,

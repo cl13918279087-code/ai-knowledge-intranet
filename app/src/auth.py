@@ -10,6 +10,7 @@ import time
 import json
 import hashlib
 import secrets
+from pathlib import Path
 from typing import Optional, Dict, Any, Tuple
 from datetime import datetime, timedelta
 from dataclasses import dataclass, field
@@ -37,15 +38,43 @@ from errors import (
 
 
 # ============ JWT config ============
-_JWT_SECRET_ENV = os.environ.get("JWT_SECRET")
-if not _JWT_SECRET_ENV:
-    import warnings
-    warnings.warn(
-        "JWT_SECRET env var not set. Using insecure default — DO NOT use in production.",
-        UserWarning,
-    )
-    _JWT_SECRET_ENV = "insecure-dev-only-secret-do-not-use-in-production"
-JWT_SECRET = _JWT_SECRET_ENV
+def _load_jwt_secret() -> str:
+    """Resolve the signing key without ever shipping a default.
+
+    Priority: ``AIKB_JWT_SECRET`` env var, then ``$AIKB_HOME/data/jwt_secret``
+    (created with 0600 permissions on first boot). A default literal would make
+    every deployment share one forgery key, so it is deliberately absent.
+    """
+    env_secret = os.environ.get("AIKB_JWT_SECRET") or os.environ.get("JWT_SECRET")
+    if env_secret:
+        return env_secret
+
+    base = os.environ.get("AIKB_HOME")
+    root = Path(base).expanduser() if base else Path.home() / "AIKnowledgeBase"
+    secret_file = root / "data" / "jwt_secret"
+
+    try:
+        if secret_file.exists():
+            return secret_file.read_text(encoding="utf-8").strip()
+        secret_file.parent.mkdir(parents=True, exist_ok=True)
+        generated = secrets.token_urlsafe(48)
+        secret_file.write_text(generated + "\n", encoding="utf-8")
+        os.chmod(secret_file, 0o600)
+        return generated
+    except OSError:
+        # Last resort: an ephemeral key. Tokens stop validating on restart, which
+        # is far safer than a shared constant.
+        import warnings
+
+        warnings.warn(
+            "Could not persist AIKB_HOME/data/jwt_secret; using an ephemeral "
+            "signing key. Issued tokens will not survive a restart.",
+            RuntimeWarning,
+        )
+        return secrets.token_urlsafe(48)
+
+
+JWT_SECRET = _load_jwt_secret()
 JWT_ALGORITHM = "HS256"
 JWT_ACCESS_TOKEN_EXPIRE_MINUTES = 60
 JWT_REFRESH_TOKEN_EXPIRE_DAYS = 7  # 7天
@@ -151,45 +180,77 @@ class UserStore:
         self._users: Dict[str, User] = {}
         self._initialized = False
     
+    #: PBKDF2-HMAC-SHA256 work factor. Chosen so a single hash costs ~100 ms.
+    PBKDF2_ITERATIONS = int(os.environ.get("AIKB_PBKDF2_ITERATIONS", "210000"))
+
     def initialize_default_users(self):
-        """初始化默认用户（仅在allow_all=False时启用）"""
+        """Provision the initial administrator.
+
+        No account ships with the code. The password comes from
+        ``AIKB_ADMIN_PASSWORD``; when that is unset a random one is generated and
+        printed exactly once to stdout so the operator can record it and change
+        it immediately.
+        """
         if self._initialized:
             return
-        
-        # 默认管理员账户（用户名:admin，密码:admin123）
+
+        admin_password = os.environ.get("AIKB_ADMIN_PASSWORD")
+        generated = False
+        if not admin_password:
+            admin_password = secrets.token_urlsafe(18)
+            generated = True
+
         self._users["admin"] = User(
             username="admin",
-            password_hash=self._hash_password("admin123"),
+            password_hash=self._hash_password(admin_password),
             role=UserRole.ADMIN,
-            created_at=datetime.now().isoformat()
+            created_at=datetime.now().isoformat(),
         )
-        
-        # 默认测试账户（用户名:test，密码:test123）
-        self._users["test"] = User(
-            username="test",
-            password_hash=self._hash_password("test123"),
-            role=UserRole.VIEWER,
-            created_at=datetime.now().isoformat()
-        )
-        
+
+        if generated:
+            banner = (
+                "\n" + "=" * 68 + "\n"
+                + " Initial administrator provisioned (shown once, never stored in clear)\n"
+                + " username: admin\n"
+                + f" password: {admin_password}\n"
+                + " Change it immediately via POST /api/auth/change-password\n"
+                + "=" * 68 + "\n"
+            )
+            print(banner, flush=True)
+
         self._initialized = True
-    
+
     @staticmethod
     def _hash_password(password: str, salt: Optional[str] = None) -> str:
-        """密码哈希（SHA256 + salt）"""
+        """Password hash: PBKDF2-HMAC-SHA256 with a per-user salt.
+
+        Format: ``pbkdf2_sha256$<iterations>$<salt>$<digest>``.
+        """
         if salt is None:
             salt = secrets.token_hex(16)
-        hash_obj = hashlib.sha256((salt + password).encode())
-        return f"{salt}${hash_obj.hexdigest()}"
-    
+        iterations = UserStore.PBKDF2_ITERATIONS
+        digest = hashlib.pbkdf2_hmac(
+            "sha256", password.encode("utf-8"), salt.encode("utf-8"), iterations
+        ).hex()
+        return f"pbkdf2_sha256${iterations}${salt}${digest}"
+
     @staticmethod
     def _verify_password(password: str, password_hash: str) -> bool:
-        """验证密码"""
+        """Verify a password, rejecting legacy SHA-256 hashes."""
         try:
-            salt, hash_value = password_hash.split("$")
-            computed_hash = hashlib.sha256((salt + password).encode()).hexdigest()
-            return secrets.compare_digest(computed_hash, hash_value)
-        except (ValueError, AttributeError):
+            parts = password_hash.split("$")
+            if len(parts) == 4 and parts[0] == "pbkdf2_sha256":
+                _, iterations, salt, expected = parts
+                computed = hashlib.pbkdf2_hmac(
+                    "sha256",
+                    password.encode("utf-8"),
+                    salt.encode("utf-8"),
+                    int(iterations),
+                ).hex()
+                return secrets.compare_digest(computed, expected)
+            # Legacy format (salt$hash) is refused rather than trusted.
+            return False
+        except (ValueError, AttributeError, TypeError):
             return False
     
     def get_user(self, username: str) -> Optional[User]:
@@ -324,8 +385,9 @@ class AuthConfig:
     认证配置
     控制认证功能的启用/禁用
     """
-    # 默认关闭认证（向后兼容）
-    ALLOW_ALL: bool = os.environ.get("AUTH_ENABLED", "false").lower() != "true"
+    # Fail-closed: authentication is enabled unless explicitly disabled for a
+    # throwaway local environment.
+    ALLOW_ALL: bool = os.environ.get("AIKB_AUTH_MODE", "strict").strip().lower() == "permissive"
     # 是否允许用户注册
     ALLOW_REGISTER: bool = os.environ.get("AUTH_ALLOW_REGISTER", "false").lower() == "true"
     # 默认未认证用户的角色
