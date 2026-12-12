@@ -41,7 +41,7 @@ jobs:
         working-directory: app
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pytest
+          python -m pip install pytest fastapi httpx pyjwt "pydantic>=2" python-multipart
 
       - name: Byte-compile all sources
         working-directory: app
@@ -52,7 +52,19 @@ jobs:
         env:
           AIKB_HOME: ${{ runner.temp }}/aikb
           PYTHONIOENCODING: utf-8
-        run: python -m pytest tests/test_paths.py tests/test_config.py -v
+          AIKB_AUTH_MODE: strict
+          AIKB_ADMIN_PASSWORD: ci-only-not-a-real-secret
+        run: |
+          python -m pytest tests/test_paths.py tests/test_config.py tests/test_security.py -v
+
+      - name: Fail-closed regression (anonymous must be rejected)
+        working-directory: app
+        env:
+          AIKB_HOME: ${{ runner.temp }}/aikb
+          PYTHONIOENCODING: utf-8
+          AIKB_AUTH_MODE: strict
+        run: |
+          python -m pytest tests/test_security.py -v -k "anonymous or unmapped or filter"
 
       - name: Forbidden path scan
         working-directory: app
