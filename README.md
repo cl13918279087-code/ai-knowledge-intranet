@@ -54,4 +54,10 @@ python manage.py init && python manage.py check && python manage.py serve
 
 ## 许可
 
-内容默认随仓库 LICENSE 授权；未单独声明时，默认仅限公司内部使用。
+本仓库采用**专有许可（Proprietary / All Rights Reserved）**，完整条款见 [LICENSE](LICENSE)。
+
+1. 源码与文档公开可读，可用于学习、评估与内部技术评审。
+2. 未经权利人书面许可，不得复制、修改、分发或用于商业用途。
+3. 提交 PR 即表示同意贡献内容按该许可授权给权利人。
+
+如需商业授权，请通过 Issue 联系。
