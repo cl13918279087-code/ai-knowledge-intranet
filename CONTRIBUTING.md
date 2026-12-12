@@ -103,7 +103,20 @@ docs/
 
 `enforce_admins` 当前**关闭**：单人维护阶段管理员可绕过评审自助合并。待第二位维护者加入后**立即打开**，恢复对管理员的同等约束。
 
-## 10. 沟通渠道
+## 10. 依赖变更与安全门禁
+
+改 `app/requirements.txt` 是本仓库最容易漏步的操作，因为一次改动会同时触发三道门禁。按下面顺序做，不要跳步。
+
+1. 先改 `app/requirements.txt`，只写直接依赖，不写传递依赖。
+2. 本地跑一次扫描：`pip-audit -r app/requirements.txt --no-deps`，有命中就先升级而不是先加豁免。
+3. 重新生成哈希锁：`gh workflow run lockgen.yml`，跑完后 `gh run download <run-id> -n requirements-lock -D /tmp/lock` 取回并覆盖 `app/requirements.lock`。不要在本地直接 `pip-compile`，本机环境与 CI 不一致会产出不同哈希集。
+4. 等 `dep-audit` 与 `lockverify` 都绿再合并。
+
+关于豁免：`app/.audit-allowlist.json` 的每一条必须写全 `id`、`package`、`reason`、`expires`、`owner` 五个字段，缺一个门禁直接失败，过期条目自动转红。豁免只接受两种情况：该漏洞在本项目调用路径上不可达（须写清为什么不可达），或修复版本尚未发布（须写清跟踪方式与复查日期）。“先豁免掉把流水线放过”不是可接受的理由。
+
+升级直接依赖时优先看三个地方是否受影响：Pillow 的图像处理调用、PyJWT 的编解码与异常类、FastAPI/Starlette 的中间件与依赖注入签名。这三处跨大版本时改动面最大。
+
+## 11. 沟通渠道
 
 1. 异步优先：Issue 与 PR 评论。
 2. 定期同步：每两周一次共建例会（议题来源于未决 Issue）。
