@@ -243,7 +243,48 @@ from security import SecurityMiddleware
 
 app.add_middleware(SecurityMiddleware)
 
-# ============ 路由注册（延迟到 startup 避免循环依赖）============
+# ============ 路由注册 ============
+# 路由必须在导入期完成注册，不能等到 lifespan：否则 OpenAPI 契约导出、
+# 路由清单审计与集成测试都拿不到路由表（只能看到框架自带的 8 条）。
+# 循环依赖已通过各 router 内部延迟导入解决，逐个模块 try/except 隔离，
+# 单个路由模块失败不应导致整个服务不可用。
+
+import importlib
+
+ROUTER_MODULES = (
+    "routers.system",
+    "routers.search",
+    "routers.summarize",
+    "routers.synthesize",
+    "routers.chat",
+    "routers.documents",
+    "routers.generate",
+    "routers.search_test",
+)
+
+
+def register_routers(target_app: FastAPI) -> list[str]:
+    """注册业务路由，返回成功注册的模块名。失败模块只告警不抛出。"""
+    registered: list[str] = []
+    for name in ROUTER_MODULES:
+        try:
+            mod = importlib.import_module(name)
+        except Exception as exc:  # noqa: BLE001 — 单模块失败不拖垮服务
+            print(f"[警告] 路由模块加载失败 {name}: {exc}")
+            continue
+        router = getattr(mod, "router", None)
+        if router is None:
+            print(f"[警告] {name} 未导出 router，已跳过")
+            continue
+        target_app.include_router(router)
+        registered.append(name)
+    return registered
+
+
+_REGISTERED_ROUTERS = register_routers(app)
+
+
+# ============ 应用生命周期 ============
 
 from contextlib import asynccontextmanager
 import logging
@@ -259,22 +300,6 @@ async def lifespan(app: FastAPI):
     preload()
     logger.info("✅ Embedding 模型预热完成")
 
-    # 注册路由
-    import importlib
-    router_names = [
-        "routers.system", "routers.search", "routers.summarize",
-        "routers.synthesize", "routers.chat", "routers.documents",
-        "routers.generate",
-        "routers.search_test",
-    ]
-    for name in router_names:
-        mod = importlib.import_module(name)
-        router = getattr(mod, "router", None)
-        if router is not None:
-            app.include_router(router)
-            print(f"  ✅ {name} registered")
-    print(f"[路由注册] 共注册 {len(app.routes)} 个路由端点")
-
     yield  # 服务器运行中...
     logger.info("服务器关闭")
 
@@ -286,16 +311,3 @@ app.router.lifespan_context = lifespan
 
 
 
-@app.get("/api/test_bg")
-async def test_bg():
-    import sys, os
-    sys.stderr.write(f"[test_bg] START pid={os.getpid()}\n"); sys.stderr.flush()
-    print(f"[test_bg] direct print", flush=True)
-    # 直接在前台调用 _bg_vectorize（同一线程）
-    from routers.documents import _bg_vectorize
-    test_file = str(RUNTIME_DIR / "test_print.txt")
-    with open(test_file, "w", encoding="utf-8") as _fh:
-        _fh.write("hello")
-    _bg_vectorize(test_file, "test_doc_id", "test.txt")
-    sys.stderr.write(f"[test_bg] DONE\n"); sys.stderr.flush()
-    return {"ok": True}

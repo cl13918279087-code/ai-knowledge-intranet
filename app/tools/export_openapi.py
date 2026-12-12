@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""导出 OpenAPI 契约到 app/openapi.json，并支持漂移检查。
+
+用法：
+    python tools/export_openapi.py            # 写入 app/openapi.json
+    python tools/export_openapi.py --check    # 与已入库文件比对，不一致退出码 1
+
+为什么需要：集成方靠口头约定容易漂移；把契约入库后，任何新增/修改端点
+只要没同步契约，CI 直接失败。
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+APP_DIR = Path(__file__).resolve().parents[1]
+SRC_DIR = APP_DIR / "src"
+TARGET = APP_DIR / "openapi.json"
+
+# 导出契约不应触碰真实数据目录，也不该加载嵌入模型
+os.environ.setdefault("AIKB_HOME", str(APP_DIR / ".openapi-tmp"))
+os.environ.setdefault("AIKB_AUTH_MODE", "strict")
+os.environ.setdefault("QDRANT_URL", "http://127.0.0.1:6333")
+
+sys.path.insert(0, str(SRC_DIR))
+
+
+def build_spec() -> dict:
+    import api_server  # noqa: WPS433 — 必须在上面的 env/sys.path 之后导入
+
+    return api_server.app.openapi()
+
+
+def normalise(spec: dict) -> str:
+    return json.dumps(spec, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+
+
+def main() -> int:
+    check_only = "--check" in sys.argv
+    rendered = normalise(build_spec())
+
+    if check_only:
+        if not TARGET.exists():
+            print(f"FAIL: {TARGET} 不存在，请先运行 python tools/export_openapi.py")
+            return 1
+        current = TARGET.read_text(encoding="utf-8")
+        if current != rendered:
+            print("FAIL: OpenAPI 契约与代码不一致（契约漂移）")
+            print("修复：运行 python tools/export_openapi.py 并提交 app/openapi.json")
+            return 1
+        print("OK: OpenAPI 契约与代码一致")
+        return 0
+
+    TARGET.write_text(rendered, encoding="utf-8")
+    spec = json.loads(rendered)
+    ops = sum(len(v) for v in spec["paths"].values())
+    print(f"已写入 {TARGET}（{len(spec['paths'])} 路径 / {ops} 操作）")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

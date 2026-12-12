@@ -3,6 +3,10 @@
 将知识库检索结果或 LLM 生成内容转化为信息图海报（PNG/JPG）
 纯 Pillow 实现，无需 matplotlib，无需额外安装
 """
+# PIL 是可选依赖：缺失时 HAS_PIL=False，但类体里的 Image.Image 注解不能因此崩溃，
+# 所以注解一律惰性求值。
+from __future__ import annotations
+
 import os
 import io
 import textwrap

@@ -14,7 +14,6 @@ from config import QDRANT_URL, COLLECTION_NAME, EMBEDDING_MODEL, CHUNK_SIZE, CHU
 
 from qdrant_client import QdrantClient
 from qdrant_client.http import models
-from sentence_transformers import SentenceTransformer
 from vectorizer import extract_text, vectorize_file
 
 logger = logging.getLogger("document_service")

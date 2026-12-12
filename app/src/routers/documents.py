@@ -322,7 +322,7 @@ async def get_upload_status(doc_id: str):
 
 @router.post("/api/docs/upload", name="上传文档")
 async def upload_document(
-    file: UploadFile = File(..., max_size=50 * 1024 * 1024),
+    file: UploadFile = File(...),  # 大小校验在函数体内执行（File() 不支持 max_size）
     classification: str = "internal",
 ):
     """

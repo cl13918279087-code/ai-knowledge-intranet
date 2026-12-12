@@ -130,7 +130,7 @@ def _process_batch(job: UploadJob, collected: list):
 @router.post("/api/docs/upload/batch")
 async def batch_upload(
     bg: BackgroundTasks,
-    files: list[UploadFile] = File(..., max_size=MAX_FILE_SIZE),
+    files: list[UploadFile] = File(...),  # 大小校验在下方逐个执行（File() 不支持 max_size）
 ):
     """
     批量上传接口。

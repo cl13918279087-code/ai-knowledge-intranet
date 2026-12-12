@@ -13,7 +13,7 @@ import sys
 import unicodedata
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SKIP_DIRS = {".git", "node_modules", ".venv"}
+SKIP_DIRS = {".git", "node_modules", ".venv", ".venv-port", "__pycache__"}
 LINK_RE = re.compile(r'!?\[[^\]]*\]\(([^)\s]+)\)')
 
 errors: list[str] = []

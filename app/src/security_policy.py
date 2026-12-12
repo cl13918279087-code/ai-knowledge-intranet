@@ -165,6 +165,9 @@ PUBLIC_ENDPOINTS: FrozenSet[Tuple[str, str]] = frozenset(
         ("GET", "/api/version"),
         ("POST", "/api/auth/login"),
         ("POST", "/api/auth/refresh"),
+        # 注册是否真正放行由 AuthConfig.ALLOW_REGISTER 决定（默认关闭）；
+        # 这里必须登记为公开，否则端点永远不可达，开关形同虚设。
+        ("POST", "/api/auth/register"),
     }
 )
 
@@ -175,7 +178,8 @@ PUBLIC_PREFIXES: Tuple[Tuple[str, str], ...] = (
     ("GET", "/static/"),
     ("GET", "/favicon.ico"),
     ("GET", "/"),
-    ("POST", "/api/wecom/callback"),  # signature-verified inside the handler
+    ("GET", "/wecom/receive"),   # 企业微信回调，签名在 handler 内校验
+    ("POST", "/wecom/receive"),
 )
 
 # Ordered: exact/longest-prefix wins, but every rule is explicit.
@@ -212,11 +216,12 @@ POLICY_RULES: Tuple[PolicyRule, ...] = (
     PolicyRule("GET", "/api/files", "can_download"),
     # --- system ---
     PolicyRule("GET", "/api/status", None),
+    PolicyRule("GET", "/api/modes", None),
+    PolicyRule("GET", "/api/download", "can_download"),
     PolicyRule("GET", "/api/collection", None),
     PolicyRule("GET", "/api/system", "can_search"),
     PolicyRule("POST", "/api/system", "can_manage_users"),
     PolicyRule("GET", "/api/audit", "can_read_audit"),
-    PolicyRule("GET", "/api/test", "can_manage_users"),
 )
 
 

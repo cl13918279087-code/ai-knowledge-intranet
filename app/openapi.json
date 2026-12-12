@@ -1,0 +1,2529 @@
+{
+  "components": {
+    "schemas": {
+      "Body______api_docs_upload_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_上传文档_api_docs_upload_post",
+        "type": "object"
+      },
+      "Body_batch_upload_api_docs_upload_batch_post": {
+        "properties": {
+          "files": {
+            "items": {
+              "contentMediaType": "application/octet-stream",
+              "format": "binary",
+              "type": "string"
+            },
+            "title": "Files",
+            "type": "array"
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "title": "Body_batch_upload_api_docs_upload_batch_post",
+        "type": "object"
+      },
+      "ChatMessage": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "timestamp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "",
+            "title": "Timestamp"
+          }
+        },
+        "required": [
+          "role",
+          "content"
+        ],
+        "title": "ChatMessage",
+        "type": "object"
+      },
+      "ChatRequest": {
+        "properties": {
+          "chat_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "pure_chat",
+            "description": "对话模式: pure_chat|knowledge_only|with_history",
+            "title": "Chat Mode"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "markdown",
+            "description": "输出格式",
+            "title": "Format"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "hybrid",
+            "description": "检索模式: semantic|bm25|hybrid",
+            "title": "Mode"
+          },
+          "query": {
+            "description": "用户问题",
+            "title": "Query",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "会话ID",
+            "title": "Session Id"
+          },
+          "stream": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": false,
+            "description": "是否流式",
+            "title": "Stream"
+          },
+          "top_k": {
+            "anyOf": [
+              {
+                "maximum": 20.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 5,
+            "description": "检索数量",
+            "title": "Top K"
+          },
+          "top_k_history": {
+            "anyOf": [
+              {
+                "maximum": 20.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 5,
+            "description": "历史消息对数",
+            "title": "Top K History"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "ChatRequest",
+        "type": "object"
+      },
+      "ChatResponse": {
+        "properties": {
+          "answer": {
+            "title": "Answer",
+            "type": "string"
+          },
+          "format": {
+            "title": "Format",
+            "type": "string"
+          },
+          "history_used": {
+            "items": {
+              "$ref": "#/components/schemas/ChatMessage"
+            },
+            "title": "History Used",
+            "type": "array"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "title": "Metadata",
+            "type": "object"
+          },
+          "output": {
+            "additionalProperties": true,
+            "title": "Output",
+            "type": "object"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/ChatSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "answer",
+          "format",
+          "output",
+          "session_id",
+          "metadata"
+        ],
+        "title": "ChatResponse",
+        "type": "object"
+      },
+      "ChatSource": {
+        "properties": {
+          "chunk_id": {
+            "title": "Chunk Id",
+            "type": "integer"
+          },
+          "doc_title": {
+            "title": "Doc Title",
+            "type": "string"
+          },
+          "relevance_score": {
+            "title": "Relevance Score",
+            "type": "number"
+          },
+          "text_excerpt": {
+            "title": "Text Excerpt",
+            "type": "string"
+          }
+        },
+        "required": [
+          "doc_title",
+          "chunk_id",
+          "relevance_score",
+          "text_excerpt"
+        ],
+        "title": "ChatSource",
+        "type": "object"
+      },
+      "DocListItem": {
+        "properties": {
+          "chunk_count": {
+            "title": "Chunk Count",
+            "type": "integer"
+          },
+          "doc_id": {
+            "title": "Doc Id",
+            "type": "string"
+          },
+          "doc_title": {
+            "title": "Doc Title",
+            "type": "string"
+          },
+          "file_size": {
+            "title": "File Size",
+            "type": "integer"
+          },
+          "page_count": {
+            "default": 0,
+            "title": "Page Count",
+            "type": "integer"
+          },
+          "upload_time": {
+            "title": "Upload Time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "doc_id",
+          "doc_title",
+          "file_size",
+          "upload_time",
+          "chunk_count"
+        ],
+        "title": "DocListItem",
+        "type": "object"
+      },
+      "DocListResponse": {
+        "properties": {
+          "docs": {
+            "items": {
+              "$ref": "#/components/schemas/DocListItem"
+            },
+            "title": "Docs",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "docs"
+        ],
+        "title": "DocListResponse",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "InfographicGenerateRequest": {
+        "properties": {
+          "layout": {
+            "default": "article",
+            "description": "布局: article|timeline|comparison|stats",
+            "title": "Layout",
+            "type": "string"
+          },
+          "llm_text": {
+            "default": "",
+            "description": "LLM 已生成的内容",
+            "title": "Llm Text",
+            "type": "string"
+          },
+          "query": {
+            "default": "",
+            "description": "知识库检索关键词",
+            "title": "Query",
+            "type": "string"
+          },
+          "style": {
+            "default": "modern",
+            "description": "风格: modern|gradient|elegant|fresh",
+            "title": "Style",
+            "type": "string"
+          },
+          "top_k": {
+            "default": 5,
+            "description": "检索文档数",
+            "title": "Top K",
+            "type": "integer"
+          },
+          "topic": {
+            "description": "信息图主题",
+            "title": "Topic",
+            "type": "string"
+          }
+        },
+        "required": [
+          "topic"
+        ],
+        "title": "InfographicGenerateRequest",
+        "type": "object"
+      },
+      "LoginRequest": {
+        "description": "登录请求",
+        "properties": {
+          "password": {
+            "title": "Password",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "password"
+        ],
+        "title": "LoginRequest",
+        "type": "object"
+      },
+      "LoginResponse": {
+        "description": "登录响应",
+        "properties": {
+          "access_token": {
+            "title": "Access Token",
+            "type": "string"
+          },
+          "expires_in": {
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "permissions": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "title": "Permissions",
+            "type": "object"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "token_type": {
+            "default": "bearer",
+            "title": "Token Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_token",
+          "expires_in",
+          "role",
+          "permissions"
+        ],
+        "title": "LoginResponse",
+        "type": "object"
+      },
+      "PPTGenerateRequest": {
+        "properties": {
+          "llm_text": {
+            "default": "",
+            "description": "LLM 已生成的内容",
+            "title": "Llm Text",
+            "type": "string"
+          },
+          "output_dir": {
+            "default": "/tmp",
+            "description": "输出目录",
+            "title": "Output Dir",
+            "type": "string"
+          },
+          "query": {
+            "default": "",
+            "description": "知识库检索关键词",
+            "title": "Query",
+            "type": "string"
+          },
+          "theme": {
+            "default": "classic",
+            "description": "配色主题: classic|executive|fresh|warm|purple",
+            "title": "Theme",
+            "type": "string"
+          },
+          "top_k": {
+            "default": 5,
+            "description": "检索文档数",
+            "title": "Top K",
+            "type": "integer"
+          },
+          "topic": {
+            "description": "PPT 主题",
+            "title": "Topic",
+            "type": "string"
+          }
+        },
+        "required": [
+          "topic"
+        ],
+        "title": "PPTGenerateRequest",
+        "type": "object"
+      },
+      "QARequest": {
+        "properties": {
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "hybrid",
+            "description": "检索模式",
+            "title": "Mode"
+          },
+          "query": {
+            "description": "问题文本",
+            "title": "Query",
+            "type": "string"
+          },
+          "stream": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": false,
+            "description": "是否流式输出",
+            "title": "Stream"
+          },
+          "top_k": {
+            "anyOf": [
+              {
+                "maximum": 20.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 5,
+            "description": "上下文数量",
+            "title": "Top K"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "QARequest",
+        "type": "object"
+      },
+      "RegisterRequest": {
+        "description": "注册请求",
+        "properties": {
+          "password": {
+            "title": "Password",
+            "type": "string"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "viewer",
+            "title": "Role"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "password"
+        ],
+        "title": "RegisterRequest",
+        "type": "object"
+      },
+      "SearchRequest": {
+        "properties": {
+          "alpha": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 0.7,
+            "description": "混合检索中向量权重 (0-1)",
+            "title": "Alpha"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "hybrid",
+            "description": "检索模式: semantic|bm25|hybrid",
+            "title": "Mode"
+          },
+          "query": {
+            "description": "查询文本",
+            "title": "Query",
+            "type": "string"
+          },
+          "top_k": {
+            "anyOf": [
+              {
+                "maximum": 50.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 5,
+            "description": "返回结果数量",
+            "title": "Top K"
+          },
+          "use_rag": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": false,
+            "description": "是否使用RAG增强生成",
+            "title": "Use Rag"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "SearchRequest",
+        "type": "object"
+      },
+      "SourceTrace": {
+        "properties": {
+          "chunk_id": {
+            "title": "Chunk Id",
+            "type": "integer"
+          },
+          "doc_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc Path"
+          },
+          "doc_title": {
+            "title": "Doc Title",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "page_num": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Num"
+          },
+          "position": {
+            "additionalProperties": true,
+            "title": "Position",
+            "type": "object"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "text_excerpt": {
+            "title": "Text Excerpt",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "doc_title",
+          "chunk_id",
+          "text_excerpt",
+          "score"
+        ],
+        "title": "SourceTrace",
+        "type": "object"
+      },
+      "SourceTraceResponse": {
+        "properties": {
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "total_traces": {
+            "title": "Total Traces",
+            "type": "integer"
+          },
+          "traces": {
+            "items": {
+              "$ref": "#/components/schemas/SourceTrace"
+            },
+            "title": "Traces",
+            "type": "array"
+          }
+        },
+        "required": [
+          "query",
+          "traces",
+          "total_traces"
+        ],
+        "title": "SourceTraceResponse",
+        "type": "object"
+      },
+      "SummarizeRequest": {
+        "properties": {
+          "doc_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "文档ID（从Qdrant），与text二选一",
+            "title": "Doc Id"
+          },
+          "include_source": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": true,
+            "description": "是否包含来源信息",
+            "title": "Include Source"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "short",
+            "description": "摘要级别: one_sentence|short|long",
+            "title": "Level"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "直接输入文本，与doc_id二选一",
+            "title": "Text"
+          }
+        },
+        "title": "SummarizeRequest",
+        "type": "object"
+      },
+      "SummarizeResponse": {
+        "properties": {
+          "level": {
+            "title": "Level",
+            "type": "string"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "title": "Metadata",
+            "type": "object"
+          },
+          "output": {
+            "additionalProperties": true,
+            "title": "Output",
+            "type": "object"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SummarySource"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "summary",
+          "level",
+          "metadata"
+        ],
+        "title": "SummarizeResponse",
+        "type": "object"
+      },
+      "SummarySource": {
+        "properties": {
+          "chunk_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunk Id"
+          },
+          "doc_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc Title"
+          }
+        },
+        "title": "SummarySource",
+        "type": "object"
+      },
+      "SynthesizeRequest": {
+        "properties": {
+          "include_sources": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": true,
+            "description": "是否列出参考文档",
+            "title": "Include Sources"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "hybrid",
+            "description": "检索模式",
+            "title": "Mode"
+          },
+          "output_format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "markdown",
+            "description": "输出格式: markdown|text|json",
+            "title": "Output Format"
+          },
+          "query": {
+            "description": "查询主题",
+            "title": "Query",
+            "type": "string"
+          },
+          "top_k": {
+            "anyOf": [
+              {
+                "maximum": 20.0,
+                "minimum": 3.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 5,
+            "description": "检索文档数量",
+            "title": "Top K"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "SynthesizeRequest",
+        "type": "object"
+      },
+      "SynthesizeResponse": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "format": {
+            "title": "Format",
+            "type": "string"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "title": "Metadata",
+            "type": "object"
+          },
+          "output": {
+            "additionalProperties": true,
+            "title": "Output",
+            "type": "object"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SynthesizeSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "total_docs_used": {
+            "title": "Total Docs Used",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "content",
+          "format",
+          "total_docs_used",
+          "metadata"
+        ],
+        "title": "SynthesizeResponse",
+        "type": "object"
+      },
+      "SynthesizeSource": {
+        "properties": {
+          "chunk_id": {
+            "title": "Chunk Id",
+            "type": "integer"
+          },
+          "doc_title": {
+            "title": "Doc Title",
+            "type": "string"
+          },
+          "relevance_score": {
+            "title": "Relevance Score",
+            "type": "number"
+          },
+          "text_excerpt": {
+            "title": "Text Excerpt",
+            "type": "string"
+          }
+        },
+        "required": [
+          "doc_title",
+          "chunk_id",
+          "relevance_score",
+          "text_excerpt"
+        ],
+        "title": "SynthesizeSource",
+        "type": "object"
+      },
+      "TTSGenerateRequest": {
+        "properties": {
+          "content_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "content_type alias for mode: dialogue|single",
+            "title": "Content Type"
+          },
+          "mode": {
+            "default": "single",
+            "description": "single=单人播报, dialogue=双人播客",
+            "title": "Mode",
+            "type": "string"
+          },
+          "query": {
+            "default": "",
+            "description": "知识库检索关键词",
+            "title": "Query",
+            "type": "string"
+          },
+          "script": {
+            "description": "双人对话脚本",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Script",
+            "type": "array"
+          },
+          "text": {
+            "default": "",
+            "description": "要转语音的文本（与 script 二选一）",
+            "title": "Text",
+            "type": "string"
+          },
+          "top_k": {
+            "default": 5,
+            "description": "检索文档数",
+            "title": "Top K",
+            "type": "integer"
+          },
+          "use_knowledge": {
+            "default": true,
+            "description": "是否先检索知识库再生成播客",
+            "title": "Use Knowledge",
+            "type": "boolean"
+          },
+          "voice": {
+            "default": "zh-CN-XiaoxiaoNeural",
+            "description": "TTS 音色",
+            "title": "Voice",
+            "type": "string"
+          },
+          "with_subtitle": {
+            "default": true,
+            "description": "是否生成 SRT 字幕文件",
+            "title": "With Subtitle",
+            "type": "boolean"
+          }
+        },
+        "title": "TTSGenerateRequest",
+        "type": "object"
+      },
+      "TraceRequest": {
+        "properties": {
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "hybrid",
+            "description": "检索模式: semantic|bm25|hybrid",
+            "title": "Mode"
+          },
+          "query": {
+            "description": "查询文本",
+            "title": "Query",
+            "type": "string"
+          },
+          "top_k": {
+            "anyOf": [
+              {
+                "maximum": 20.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 5,
+            "description": "返回溯源数量",
+            "title": "Top K"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "TraceRequest",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "通用知识库 v0.8.0 - 检索/问答/摘要/合成/会话，默认拒绝的认证与权限控制",
+    "title": "通用知识库检索API",
+    "version": "0.8.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/auth/change-password": {
+      "post": {
+        "description": "修改本人口令。\n\n必须校验旧口令,避免令牌泄露后直接改密劫持账号;新口令最短 12 位并\n拒绝与旧口令相同。改密后旧令牌仍有效直至过期(无状态 JWT 的固有代价),\n如需即时失效需引入令牌版本号,已记入待办。",
+        "operationId": "change_password_api_auth_change_password_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Change Password",
+        "tags": [
+          "认证"
+        ]
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "description": "用户登录\n返回JWT访问令牌",
+        "operationId": "login_api_auth_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Login",
+        "tags": [
+          "认证"
+        ]
+      }
+    },
+    "/api/auth/me": {
+      "get": {
+        "description": "获取当前用户信息\n需要认证",
+        "operationId": "get_current_user_info_api_auth_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Current User Info",
+        "tags": [
+          "认证"
+        ]
+      }
+    },
+    "/api/auth/refresh": {
+      "post": {
+        "description": "刷新访问令牌",
+        "operationId": "refresh_token_api_auth_refresh_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Refresh Token",
+        "tags": [
+          "认证"
+        ]
+      }
+    },
+    "/api/auth/register": {
+      "post": {
+        "description": "用户注册(可选功能,默认关闭)\n仅允许注册 viewer 角色",
+        "operationId": "register_api_auth_register_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Register Api Auth Register Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register",
+        "tags": [
+          "认证"
+        ]
+      }
+    },
+    "/api/auth/users": {
+      "get": {
+        "description": "列出所有用户(仅管理员)",
+        "operationId": "list_users_api_auth_users_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Users",
+        "tags": [
+          "认证"
+        ]
+      }
+    },
+    "/api/chat": {
+      "post": {
+        "description": "多轮对话接口",
+        "operationId": "chat_session_api_chat_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Chat Session",
+        "tags": [
+          "对话"
+        ]
+      }
+    },
+    "/api/chat/stream": {
+      "post": {
+        "description": "流式对话接口（SSE）",
+        "operationId": "chat_stream_api_chat_stream_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Chat Stream",
+        "tags": [
+          "对话"
+        ]
+      }
+    },
+    "/api/collection/info": {
+      "get": {
+        "description": "获取 Collection 元信息",
+        "operationId": "get_collection_info_api_collection_info_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Collection Info",
+        "tags": [
+          "系统"
+        ]
+      }
+    },
+    "/api/docs": {
+      "get": {
+        "description": "获取知识库文档列表（按文件名搜索）",
+        "operationId": "文档列表_api_docs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Search",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "文档列表",
+        "tags": [
+          "文档"
+        ]
+      }
+    },
+    "/api/docs/upload": {
+      "post": {
+        "description": "Upload and process a document (PDF/TXT/MD/DOCX), max 50MB.\nVectorization runs asynchronously in background; poll GET /api/docs/upload/status/{doc_id}.\n\n`classification` must not exceed the uploader's clearance; a higher value is\ndowngraded and the event is recorded rather than silently accepted.",
+        "operationId": "上传文档_api_docs_upload_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "classification",
+            "required": false,
+            "schema": {
+              "default": "internal",
+              "title": "Classification",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body______api_docs_upload_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "上传文档",
+        "tags": [
+          "文档"
+        ]
+      }
+    },
+    "/api/docs/upload/batch": {
+      "post": {
+        "description": "批量上传接口。\n立即返回 job_id，后台异步处理（文件内容在请求内全部读入内存）。",
+        "operationId": "batch_upload_api_docs_upload_batch_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_batch_upload_api_docs_upload_batch_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Batch Upload",
+        "tags": [
+          "批量上传"
+        ]
+      }
+    },
+    "/api/docs/upload/jobs": {
+      "get": {
+        "description": "返回所有上传任务列表（最近 20 条，按创建时间倒序）",
+        "operationId": "list_jobs_api_docs_upload_jobs_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Jobs",
+        "tags": [
+          "批量上传"
+        ]
+      }
+    },
+    "/api/docs/upload/jobs/{job_id}": {
+      "delete": {
+        "description": "取消任务（已处理文件保留，剩余不再处理）",
+        "operationId": "cancel_job_api_docs_upload_jobs__job_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Job",
+        "tags": [
+          "批量上传"
+        ]
+      },
+      "get": {
+        "description": "返回指定任务的详细状态",
+        "operationId": "get_job_api_docs_upload_jobs__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Job",
+        "tags": [
+          "批量上传"
+        ]
+      }
+    },
+    "/api/docs/upload/status/{doc_id}": {
+      "get": {
+        "description": "查询异步向量化进度。",
+        "operationId": "查询单文件上传状态_api_docs_upload_status__doc_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "doc_id",
+            "required": true,
+            "schema": {
+              "title": "Doc Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "查询单文件上传状态",
+        "tags": [
+          "文档"
+        ]
+      }
+    },
+    "/api/docs/{doc_id}": {
+      "delete": {
+        "description": "删除文档（从 Qdrant 删除所有关联 chunks）",
+        "operationId": "删除文档_api_docs__doc_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "doc_id",
+            "required": true,
+            "schema": {
+              "title": "Doc Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "删除文档",
+        "tags": [
+          "文档"
+        ]
+      }
+    },
+    "/api/docs/{doc_id}/download": {
+      "get": {
+        "description": "Download a document by doc_id (source / filename in DOCUMENTS_DIR).",
+        "operationId": "下载文档_api_docs__doc_id__download_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "doc_id",
+            "required": true,
+            "schema": {
+              "title": "Doc Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "下载文档",
+        "tags": [
+          "文档"
+        ]
+      }
+    },
+    "/api/documents/list": {
+      "get": {
+        "description": "前端 library 面板调用的分页接口。\n返回格式：{total, documents, page, page_size, total_pages}",
+        "operationId": "文档列表_分页__api_documents_list_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort_by",
+            "required": false,
+            "schema": {
+              "default": "upload_time",
+              "title": "Sort By",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort_order",
+            "required": false,
+            "schema": {
+              "default": "desc",
+              "title": "Sort Order",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "文档列表(分页)",
+        "tags": [
+          "文档"
+        ]
+      }
+    },
+    "/api/download/{filename}": {
+      "get": {
+        "description": "提供文件下载（/tmp 目录下）",
+        "operationId": "下载生成文件_api_download__filename__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "title": "Filename",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "下载生成文件",
+        "tags": [
+          "系统"
+        ]
+      }
+    },
+    "/api/files/{path}": {
+      "get": {
+        "description": "预览/下载生成文件。\n\n仅限 ``$AIKB_HOME/generated`` 与 ``$AIKB_HOME/tts`` 两个根目录，且使用\n路径包含判断而非字符串前缀判断（``/tmpfoo`` 不再能冒充 ``/tmp``）。\n访问者必须是文件归属用户或管理员。",
+        "operationId": "预览生成文件_api_files__path__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "预览生成文件",
+        "tags": [
+          "系统"
+        ]
+      }
+    },
+    "/api/generate/infographic": {
+      "post": {
+        "description": "提交信息图生成任务，立即返回 task_id",
+        "operationId": "生成信息图_api_generate_infographic_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InfographicGenerateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "生成信息图",
+        "tags": [
+          "内容生成"
+        ]
+      }
+    },
+    "/api/generate/ppt": {
+      "post": {
+        "description": "提交 PPT 生成任务，立即返回 task_id",
+        "operationId": "生成PPT_api_generate_ppt_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PPTGenerateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "生成Ppt",
+        "tags": [
+          "内容生成"
+        ]
+      }
+    },
+    "/api/generate/task/{task_id}": {
+      "get": {
+        "description": "轮询任务状态，返回 pending / running / ok / error",
+        "operationId": "查询任务状态_api_generate_task__task_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "查询任务状态",
+        "tags": [
+          "内容生成"
+        ]
+      }
+    },
+    "/api/generate/tts": {
+      "post": {
+        "description": "提交 TTS/播客生成任务，立即返回 task_id",
+        "operationId": "生成语音_播客_api_generate_tts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TTSGenerateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "生成语音/播客",
+        "tags": [
+          "内容生成"
+        ]
+      }
+    },
+    "/api/generate/voices": {
+      "get": {
+        "description": "列出 Edge TTS 支持的中文音色",
+        "operationId": "TTS音色列表_api_generate_voices_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Tts音色列表",
+        "tags": [
+          "内容生成"
+        ]
+      }
+    },
+    "/api/health": {
+      "get": {
+        "description": "健康检查",
+        "operationId": "health_check_api_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health Check",
+        "tags": [
+          "系统"
+        ]
+      }
+    },
+    "/api/modes": {
+      "get": {
+        "description": "支持的检索/对话模式列表",
+        "operationId": "get_modes_api_modes_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Modes",
+        "tags": [
+          "系统"
+        ]
+      }
+    },
+    "/api/qa": {
+      "post": {
+        "description": "问答接口（同步）",
+        "operationId": "question_answer_api_qa_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QARequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Question Answer",
+        "tags": [
+          "检索"
+        ]
+      }
+    },
+    "/api/qa/stream": {
+      "post": {
+        "operationId": "qa_stream_api_qa_stream_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "request",
+            "required": true,
+            "schema": {
+              "title": "Request"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Qa Stream",
+        "tags": [
+          "测试"
+        ]
+      }
+    },
+    "/api/search": {
+      "post": {
+        "description": "语义检索接口",
+        "operationId": "search_docs_api_search_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Docs",
+        "tags": [
+          "检索"
+        ]
+      }
+    },
+    "/api/status": {
+      "get": {
+        "description": "详细系统状态",
+        "operationId": "get_system_status_api_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get System Status",
+        "tags": [
+          "系统"
+        ]
+      }
+    },
+    "/api/summarize": {
+      "post": {
+        "description": "文档摘要接口",
+        "operationId": "summarize_document_api_summarize_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SummarizeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummarizeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Summarize Document",
+        "tags": [
+          "摘要"
+        ]
+      }
+    },
+    "/api/synthesize": {
+      "post": {
+        "description": "多文档合成接口（流式）",
+        "operationId": "synthesize_documents_api_synthesize_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SynthesizeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Synthesize Documents",
+        "tags": [
+          "合成"
+        ]
+      }
+    },
+    "/api/synthesize/sync": {
+      "post": {
+        "description": "同步版本的多文档合成（返回完整内容）",
+        "operationId": "synthesize_sync_api_synthesize_sync_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SynthesizeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SynthesizeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Synthesize Sync",
+        "tags": [
+          "合成"
+        ]
+      }
+    },
+    "/api/trace": {
+      "post": {
+        "description": "原文溯源接口",
+        "operationId": "trace_source_api_trace_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TraceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceTraceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trace Source",
+        "tags": [
+          "检索"
+        ]
+      }
+    },
+    "/wecom/receive": {
+      "get": {
+        "description": "企业微信后台配置验证URL（GET请求）",
+        "operationId": "wecom_verify_wecom_receive_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Wecom Verify",
+        "tags": [
+          "企业微信"
+        ]
+      },
+      "post": {
+        "description": "接收企业微信应用消息回调（POST请求）",
+        "operationId": "wecom_callback_wecom_receive_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Wecom Callback",
+        "tags": [
+          "企业微信"
+        ]
+      }
+    }
+  }
+}
