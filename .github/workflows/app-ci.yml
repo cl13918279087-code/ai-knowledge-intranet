@@ -77,6 +77,10 @@ jobs:
           PYTHONIOENCODING: utf-8
         run: python tools/export_openapi.py --check
 
+      - name: Frontend XSS scan (unescaped innerHTML)
+        working-directory: app
+        run: python tools/check_frontend_xss.py
+
       - name: Forbidden path scan
         working-directory: app
         shell: bash

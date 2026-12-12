@@ -1041,7 +1041,7 @@ function renderSearchResult(data, aiEl) {
       card.className = 'result-card';
       var footerHTML = '<span class="chunk-info">Chunk #' + (s.chunk_id || '?') + '/' + (s.total_chunks || '?') + '</span>';
       if (s.download_url) {
-        footerHTML += '<a class="result-download-btn" href="' + escHtml(s.download_url) + '" target="_blank" title="下载文档">⬇️ 下载</a>';
+        footerHTML += '<a class="result-download-btn" href="' + safeUrl(s.download_url) + '" target="_blank" title="下载文档">⬇️ 下载</a>';
       }
       card.innerHTML =
         '<div class="result-header">' +
@@ -1095,7 +1095,7 @@ function renderSynthesizeResult(data, aiEl) {
   if (footer) {
     footer.innerHTML =
       '<span class="msg-mode">综合报告</span>' +
-      '<span class="msg-latency">' + sources.length + '篇参考文档</span>';
+      '<span class="msg-latency">' + escHtml(sources.length) + '篇参考文档</span>';
   }
   setLoading(false);
 }
@@ -1132,7 +1132,7 @@ function renderLibraryResult(data, panelEl) {
     html += '<td class="col-name"><span class="doc-name-text" title="' + escHtml(doc.doc_title) + '">' + escHtml(doc.doc_title) + '</span></td>';
     html += '<td class="col-date">' + (doc.created_at ? doc.created_at.slice(0, 10) : '-') + '</td>';
     html += '<td class="col-size">' + (doc.size_mb || 0) + ' MB</td>';
-    html += '<td class="col-action"><a class="library-doc-download" href="' + escHtml(doc.download_url) + '" target="_blank" download>下 载</a></td>';
+    html += '<td class="col-action"><a class="library-doc-download" href="' + safeUrl(doc.download_url) + '" target="_blank" download>下 载</a></td>';
     html += '</tr>';
   });
   html += '</tbody></table>';
@@ -1466,11 +1466,13 @@ function initLibraryPanel() {
       var icon = ICON[f.status] || '?';
       var lbl = STATUS_LABEL[f.status] || f.status;
       var cls = f.status;
-      var err = f.error ? '<br><span style="color:var(--danger);font-size:0.72rem">' + f.error + '</span>' : '';
-      div.innerHTML = '<span class="batch-file-icon">' + icon + '</span>' +
-        '<span class="batch-file-name" title="' + f.name + '">' + f.name + '</span>' +
-        '<span class="batch-file-size">' + formatSize(f.size) + '</span>' +
-        '<span class="batch-file-status ' + cls + '">' + lbl + err + '</span>';
+      // 文件名与错误信息来自上传响应，必须转义后再拼 HTML：
+      // 文件名可含 < > " 等字符，直接拼接等于把上传者的输入当代码执行。
+      var err = f.error ? '<br><span style="color:var(--danger);font-size:0.72rem">' + escHtml(f.error) + '</span>' : '';
+      div.innerHTML = '<span class="batch-file-icon">' + escHtml(icon) + '</span>' +
+        '<span class="batch-file-name" title="' + escHtml(f.name) + '">' + escHtml(f.name) + '</span>' +
+        '<span class="batch-file-size">' + escHtml(formatSize(f.size)) + '</span>' +
+        '<span class="batch-file-status ' + escHtml(cls) + '">' + escHtml(lbl) + err + '</span>';
       batchFileList.appendChild(div);
     });
     var total = batchFiles.reduce(function(s, f) { return s + f.size; }, 0);
@@ -1774,7 +1776,7 @@ function renderSourcesInMessage(aiEl, sources) {
 
     // Add download button if download_url is available
     if (s.download_url) {
-      headerHTML += '<a class="source-download-btn" href="' + escHtml(s.download_url) + '" target="_blank" title="下载文档">⬇️</a>';
+      headerHTML += '<a class="source-download-btn" href="' + safeUrl(s.download_url) + '" target="_blank" title="下载文档">⬇️</a>';
     }
 
     headerHTML += '</div>';
@@ -2014,6 +2016,16 @@ function focusInput() {
   if (input) input.focus();
 }
 
+// 只允许站内相对路径与 http(s) 链接：escHtml 不会拦住 javascript: 伪协议，
+// 而 href/src 里的 javascript: 仍然可执行。
+function safeUrl(str) {
+  if (str == null) return '';
+  var s = String(str).trim();
+  if (/^\s*(javascript|data|vbscript):/i.test(s)) return '';
+  if (/^[a-z][a-z0-9+.-]*:/i.test(s) && !/^https?:/i.test(s)) return '';
+  return escHtml(s);
+}
+
 function escHtml(str) {
   if (str == null) return '';
   return String(str)
@@ -2187,11 +2199,11 @@ function doGenerateSubmit() {
               statusEl.textContent = '✅ ' + { ppt:'PPT 生成成功', infographic:'信息图生成成功', audio:'语音生成成功' }[fileType] || '生成成功';
               var _genFile = ((result.filepath) || (result.filename) || '').replace('/tmp','').split('/').pop();
               var _genPath = '/api/download/' + encodeURIComponent(_genFile);
-              infoEl.innerHTML = '📁 访问地址：<a href="' + _genPath + '" target="_blank">' + _genPath + '</a>';
+              infoEl.innerHTML = '📁 访问地址：<a href="' + safeUrl(_genPath) + '" target="_blank">' + escHtml(_genPath) + '</a>';
               if (fileType === 'infographic' && result.filepath) {
                 var _genFile2 = ((result.filepath)||'').replace('/tmp','').split('/').pop();
                 var _genPath2 = '/api/download/' + encodeURIComponent(_genFile2);
-                previewEl.innerHTML = '<img src="' + _genPath2 + '" alt="信息图预览" style="max-width:100%;border-radius:8px;" onerror="this.parentEl.innerHTML=\'<div style=\'color:var(--text-secondary)\'>图片预览失败</div>\'>';
+                previewEl.innerHTML = '<img src="' + safeUrl(_genPath2) + '" alt="信息图预览" style="max-width:100%;border-radius:8px;">';
               } else {
                 previewEl.innerHTML = '<div style="margin-top:8px;font-size:0.85rem;color:var(--text-secondary);">文件已生成，请使用上方路径下载</div>';
               }
@@ -2224,11 +2236,11 @@ function doGenerateSubmit() {
       statusEl.textContent = '✅ ' + { ppt:'PPT 生成成功', infographic:'信息图生成成功', tts:'语音生成成功', podcast:'播客生成成功' }[fileType] || '生成成功';
       var _genFile = ((data.filepath)||(data.filename)||'').replace('/tmp','').split('/').pop();
       var _genPath = '/api/download/' + encodeURIComponent(_genFile);
-      infoEl.innerHTML = '📁 访问地址：<a href="' + _genPath + '" target="_blank">' + _genPath + '</a>';
+      infoEl.innerHTML = '📁 访问地址：<a href="' + safeUrl(_genPath) + '" target="_blank">' + escHtml(_genPath) + '</a>';
       if (fileType === 'infographic' && data.filepath) {
         var _genFile2 = ((data.filepath)||'').replace('/tmp','').split('/').pop();
         var _genPath2 = '/api/download/' + encodeURIComponent(_genFile2);
-        previewEl.innerHTML = '<img src="' + _genPath2 + '" alt="信息图预览" style="max-width:100%;border-radius:8px;">';
+        previewEl.innerHTML = '<img src="' + safeUrl(_genPath2) + '" alt="信息图预览" style="max-width:100%;border-radius:8px;">';
       } else {
         previewEl.innerHTML = '<div style="margin-top:8px;font-size:0.85rem;color:var(--text-secondary);">文件已生成，请使用上方路径下载</div>';
       }
