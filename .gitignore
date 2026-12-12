@@ -24,3 +24,7 @@ USER.md
 HEARTBEAT.md
 openclaw-workspace-state.json
 .venv*/
+
+# SBOM 由 CI 生成，不入库（内容随依赖变化，进版本库只会产生噪声 diff）
+app/sbom.json
+app/coverage.json
