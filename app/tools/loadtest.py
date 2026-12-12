@@ -5,7 +5,7 @@
 替代文档中的规划参照值。测量结果需连同命令、环境、样本量一并归档。
 
 用法示例：
-    python tools/loadtest.py --base-url http://127.0.0.1:8081 \
+    python tools/loadtest.py --base-url http://<服务地址>:8081 \
         --username admin --password '<口令>' --scenario search \
         --concurrency 8 --duration 60 --p95-budget-ms 800 --json out.json
 
@@ -191,7 +191,7 @@ def worker(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="内网知识库压测（标准库实现）")
-    parser.add_argument("--base-url", required=True, help="服务地址，如 http://127.0.0.1:8081")
+    parser.add_argument("--base-url", required=True, help="服务地址，如 http://<服务地址>:8081")
     parser.add_argument("--scenario", default="search", choices=SCENARIOS, help="压测场景（登录受锁定策略保护，不纳入压测）")
     parser.add_argument("--concurrency", type=int, default=4, help="并发线程数")
     parser.add_argument("--duration", type=float, default=30.0, help="持续秒数")
