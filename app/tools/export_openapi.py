@@ -7,6 +7,10 @@
 
 为什么需要：集成方靠口头约定容易漂移；把契约入库后，任何新增/修改端点
 只要没同步契约，CI 直接失败。
+
+注意版本：契约的 JSON Schema 细节由 pydantic 版本决定（例如 2.9 不输出
+dict 字段的 additionalProperties，2.14 会输出）。因此重新生成契约必须在
+requirements-ci.txt 那套固定版本里做，否则本机看起来“漂移”，实际是版本不同。
 """
 from __future__ import annotations
 
@@ -47,6 +51,16 @@ def normalise(spec: dict) -> str:
     return json.dumps(spec, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
 
+def _env_note() -> str:
+    """带上生成环境的关键版本，避免把“版本不同”误判成“代码改了没同步”。"""
+    try:
+        import pydantic
+
+        return f"pydantic {pydantic.VERSION} / Python {sys.version.split()[0]}"
+    except Exception:  # pragma: no cover - 仅用于提示信息
+        return f"Python {sys.version.split()[0]}"
+
+
 def main() -> int:
     check_only = "--check" in sys.argv
     rendered = normalise(build_spec())
@@ -58,9 +72,14 @@ def main() -> int:
         current = TARGET.read_text(encoding="utf-8")
         if current != rendered:
             print("FAIL: OpenAPI 契约与代码不一致（契约漂移）")
-            print("修复：运行 python tools/export_openapi.py 并提交 app/openapi.json")
+            print(f"当前生成环境：{_env_note()}")
+            print(
+                "修复：在与 CI 相同的环境里重新生成并提交 app/openapi.json——"
+                "python -m pip install -r requirements-ci.txt 后运行 "
+                "python tools/export_openapi.py（pydantic 版本会影响 schema 细节）"
+            )
             return 1
-        print("OK: OpenAPI 契约与代码一致")
+        print(f"OK: OpenAPI 契约与代码一致（{_env_note()}）")
         return 0
 
     TARGET.write_text(rendered, encoding="utf-8")

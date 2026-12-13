@@ -190,12 +190,10 @@
             "type": "array"
           },
           "metadata": {
-            "additionalProperties": true,
             "title": "Metadata",
             "type": "object"
           },
           "output": {
-            "additionalProperties": true,
             "title": "Output",
             "type": "object"
           },
@@ -656,7 +654,6 @@
             "title": "Page Num"
           },
           "position": {
-            "additionalProperties": true,
             "title": "Position",
             "type": "object"
           },
@@ -768,12 +765,10 @@
             "type": "string"
           },
           "metadata": {
-            "additionalProperties": true,
             "title": "Metadata",
             "type": "object"
           },
           "output": {
-            "additionalProperties": true,
             "title": "Output",
             "type": "object"
           },
@@ -904,12 +899,10 @@
             "type": "string"
           },
           "metadata": {
-            "additionalProperties": true,
             "title": "Metadata",
             "type": "object"
           },
           "output": {
-            "additionalProperties": true,
             "title": "Output",
             "type": "object"
           },
@@ -991,7 +984,6 @@
           "script": {
             "description": "双人对话脚本",
             "items": {
-              "additionalProperties": true,
               "type": "object"
             },
             "title": "Script",
@@ -1136,7 +1128,6 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": true,
                 "title": "Payload",
                 "type": "object"
               }
@@ -1286,7 +1277,6 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
                   "title": "Response Register Api Auth Register Post",
                   "type": "object"
                 }
