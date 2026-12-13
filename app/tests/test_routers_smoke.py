@@ -786,3 +786,90 @@ def test_run_infographic_without_input_sets_error(docs_client):
 
     state = _task_state(task_id)
     assert state["status"] == "error"
+
+
+# ---------- 上传分类钳制与状态持久化 ----------
+# 分类是权限边界：上传者声明"绝密"，但他只有"内部"权限时，文件必须按"内部"
+# 存并留痕，而不是照单全收。这条只能靠测试钉住，因为没有任何界面会报错。
+
+
+def test_grant_classification_clamps_to_role_ceiling():
+    import routers.documents as docs_router
+    from security_policy import ROLE_UPLOAD_CEILING, CLASSIFICATION_LEVEL, Principal
+
+    # admin 可以上传到最高密级，editor 只能到 confidential，viewer 只能 public
+    admin = Principal("admin-user", "admin")
+    assert docs_router._grant_classification("restricted", admin, "doc-1") == "restricted"
+
+    editor = Principal("editor-user", "editor")
+    editor_ceiling = ROLE_UPLOAD_CEILING["editor"]
+    assert CLASSIFICATION_LEVEL[editor_ceiling] < CLASSIFICATION_LEVEL["restricted"]
+    assert docs_router._grant_classification("restricted", editor, "doc-2") == editor_ceiling
+
+    viewer = Principal("viewer-user", "viewer")
+    assert docs_router._grant_classification("restricted", viewer, "doc-3") == ROLE_UPLOAD_CEILING["viewer"]
+
+
+def test_grant_classification_without_principal_falls_back_to_internal():
+    import routers.documents as docs_router
+
+    assert docs_router._grant_classification("confidential", None, "doc-3") == "internal"
+
+
+def test_upload_passes_clamped_classification_and_owner(docs_client, monkeypatch):
+    """上传的成功路径要验证传给后台的分类是钳制后的值，owner 是当前用户。"""
+    import routers.documents as docs_router
+
+    captured = {}
+
+    def _spy(file_path, doc_id, original_name, classification="internal", owner=None):
+        captured.update(
+            doc_id=doc_id,
+            classification=classification,
+            owner=owner,
+            original_name=original_name,
+        )
+
+    monkeypatch.setattr(docs_router, "_bg_vectorize", _spy, raising=False)
+
+    # 把当前用户降为 editor：它只能上传到 confidential，声明 restricted 必须被降级
+    import security as sec
+    from security_policy import Principal
+
+    monkeypatch.setattr(
+        sec, "_principal_from_token", lambda token: Principal("tester", "editor"), raising=False
+    )
+
+    response = docs_client.post(
+        "/api/docs/upload",
+        files={"file": ("说明.txt", b"hello world", "text/plain")},
+        params={"classification": "restricted"},
+    )
+    assert response.status_code == 200, response.text
+    assert captured["owner"] == "tester"
+    assert captured["original_name"] == "说明.txt"
+    assert captured["classification"] == "confidential", "editor 声明 restricted 必须被钳制"
+
+
+def test_upload_status_persistence_keeps_only_terminal_states(docs_client, tmp_path):
+    """重启恢复只认终态：processing 若被恢复，文件会永远卡在"处理中"。"""
+    import json as _json
+
+    import routers.documents as docs_router
+
+    status_file = tmp_path / "upload_status.json"
+    status_file.write_text(
+        _json.dumps(
+            {
+                "a.txt": {"status": "success", "chunks": 3, "error": ""},
+                "b.txt": {"status": "processing", "chunks": 0, "error": ""},
+                "c.txt": {"status": "failed", "chunks": 0, "error": "模型未加载"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    docs_router._upload_status_file = status_file
+    restored = docs_router._load_upload_status()
+
+    assert set(restored) == {"a.txt", "c.txt"}
+    assert restored["c.txt"]["error"] == "模型未加载"

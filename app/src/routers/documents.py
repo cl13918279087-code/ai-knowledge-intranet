@@ -452,36 +452,11 @@ async def upload_document(
             "status": "processing"
         }
 
-    # 写入临时文件（最终路径由后台线程复制到 DOCUMENTS_DIR）
-    file_id = str(uuid.uuid4())
-    safe_name = f"{file_id}{ext}"
-    file_path = UPLOAD_DIR / safe_name
-    file_path.write_bytes(content)
 
-    # 如果目标路径不同（内容 hash 不同于当前 UUID），则复制；否则直接用 file_path
-    if str(file_path) != str(dest_path):
-        import shutil
-        shutil.copy2(file_path, dest_path)
-
-    # 异步向量化（后台线程，不阻塞 worker）
-    # doc_id 用 hash_based_doc_id，同一内容永远使用相同 doc_id（幂等 key）
-    try:
-        task_pool.submit(_bg_vectorize, dest_path, hash_based_doc_id, file.filename)
-    except task_pool.QueueFull:
-        return JSONResponse(
-            status_code=503,
-            headers={"Retry-After": "30"},
-            content={"detail": "服务繁忙，请稍后重试"},
-        )
-
-    # 立即返回，前端轮询状态
-    return {
-        "doc_id": hash_based_doc_id,
-        "doc_title": file.filename,
-        "file_size": file_size,
-        "status": "processing"
-    }
-
+# 历史遗留：这里曾有一段"锁外再写一次文件并提交任务"的重复实现，与上面锁内的
+# 分支逻辑不一致（不写 processing 标记、不传 classification/owner），却因为前面
+# 每条分支都 return 而永远不可达。删掉而不是留着：它无从验证，一旦上面哪天改成
+# 不 return，就会静默走进这条没有分类钳制、没有权限记名的旧路径。
 
 
 # ── 删除 ────────────────────────────────────────────────
