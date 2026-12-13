@@ -39,17 +39,23 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
-          cache-dependency-path: app/requirements.txt
+          cache-dependency-path: |
+            app/requirements.txt
+            app/requirements-ci.txt
 
       - name: Install test dependencies
         working-directory: app
         run: |
           python -m pip install --upgrade pip
-          # 契约检查需要能导入 api_server（路由在导入期注册），因此装上
-          # 所有轻量运行时依赖；sentence-transformers/torch 属可选重依赖，
-          # 源码已改为延迟导入，导入期不再需要。
-          # 单行安装：PowerShell 不认反斜杠续行，拆行会在 Windows 上失败
-          python -m pip install pytest pytest-cov ruff mypy fastapi httpx pyjwt "pydantic>=2" python-multipart qdrant-client requests rank-bm25 jieba psutil edge-tts python-pptx python-docx openpyxl Pillow pypdf
+          # 用固定版本的 requirements-ci.txt 而不是浮动安装：
+          # 1. 门禁必须跑在发布的那组依赖上（同一版本号），否则测试通过不代表发布包能跑；
+          # 2. mypy / pydantic 的存根行为随版本变，浮动安装会让门禁因上游发版而变红。
+          # 清单里故意不含 sentence-transformers/torch，源码已改为延迟导入。
+          python -m pip install -r requirements-ci.txt
+
+      - name: CI dependency list consistency
+        working-directory: app
+        run: python tools/check_ci_requirements.py
 
       - name: Byte-compile all sources
         working-directory: app
@@ -63,7 +69,7 @@ jobs:
           AIKB_AUTH_MODE: strict
           AIKB_ADMIN_PASSWORD: ci-only-not-a-real-secret
         run: |
-          python -m pytest tests/test_paths.py tests/test_config.py tests/test_security.py tests/test_password.py tests/test_token_revocation.py tests/test_contract.py tests/test_upload_limits.py tests/test_audit_chain.py tests/test_file_ownership.py tests/test_login_lockout.py tests/test_tts_backends.py tests/test_loadtest.py tests/test_check_audit.py tests/test_retrieval_normalize.py -v --cov=src --cov-report=json:coverage.json --cov-report=term
+          python -m pytest tests/test_paths.py tests/test_config.py tests/test_security.py tests/test_password.py tests/test_token_revocation.py tests/test_contract.py tests/test_upload_limits.py tests/test_audit_chain.py tests/test_file_ownership.py tests/test_login_lockout.py tests/test_tts_backends.py tests/test_loadtest.py tests/test_check_audit.py tests/test_check_ci_requirements.py tests/test_retrieval_normalize.py -v --cov=src --cov-report=json:coverage.json --cov-report=term
 
       - name: Coverage gate
         working-directory: app

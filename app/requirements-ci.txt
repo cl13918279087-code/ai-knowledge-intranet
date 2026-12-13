@@ -1,0 +1,37 @@
+# CI 依赖清单 — 目的是让门禁跑在与发布一致依赖组合上
+#
+# 为什么单独一份，而不是直接 -r requirements.txt：
+#   requirements.txt 里的 sentence-transformers / numpy / pymupdf / ollama
+#   会拉 torch（约 2.5GB），三平台六个作业装不起，也没必要——源码已改为延迟导入。
+#
+# 版本纪律：
+#   1. 这里凡是 requirements.txt 里也有的包，版本必须逐字相同，改一处要同步改两处；
+#   2. 只允许出现"跑测试需要、但发布清单里没有"的包（pytest 系、ruff、mypy、pypdf）；
+#   3. 编辑器/类型检查工具也锁死，否则 CI 会因为上游放新版而变红（2026-12-13 已发生过）。
+
+# ---- 与 requirements.txt 保持一致（逐字相同）----
+fastapi==0.168.0
+starlette==1.10.0
+python-multipart==0.0.34
+jinja2==3.1.6
+pydantic==2.9.2
+pydantic-core==2.23.4
+qdrant-client==1.17.1
+rank-bm25==0.2.2
+jieba==0.42.1
+openpyxl==3.1.5
+python-docx==1.1.2
+python-pptx==1.0.2
+pillow==13.0.0
+pyjwt==2.15.1
+psutil==6.0.0
+httpx==0.27.2
+requests==2.34.2
+edge-tts==6.1.12
+pypdf==7.3.1
+
+# ---- 仅测试与静态检查需要 ----
+pytest==9.2.0
+pytest-cov==7.1.0
+ruff==0.17.7
+mypy==2.4.1
