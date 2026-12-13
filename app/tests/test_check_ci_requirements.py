@@ -118,3 +118,27 @@ def test_repo_lists_are_consistent():
         "--ci", str(app_dir / "requirements-ci.txt"),
     ])
     assert code == 0
+
+
+def test_chinese_output_survives_cp1252_console(tmp_path, monkeypatch):
+    """Windows 控制台是 cp1252，打印中文会抛 UnicodeEncodeError。
+
+    这里用一个真实的 cp1252 流模拟：脚本必须先自愈成 UTF-8 再输出，
+    否则门禁会在 Windows 上因"打印失败"而红 —— 与判定结果无关的失败。
+    """
+    import io
+
+    shipped = tmp_path / "requirements.txt"
+    ci = tmp_path / "requirements-ci.txt"
+    shipped.write_text("fastapi==0.168.0\n", encoding="utf-8")
+    ci.write_text("fastapi==0.168.0\n", encoding="utf-8")
+
+    raw = io.BytesIO()
+    console = io.TextIOWrapper(raw, encoding="cp1252", errors="strict")
+    monkeypatch.setattr(sys, "stdout", console)
+
+    code = check_ci.main(["--shipped", str(shipped), "--ci", str(ci)])
+
+    console.flush()
+    assert code == 0
+    assert "[OK]" in raw.getvalue().decode("utf-8")

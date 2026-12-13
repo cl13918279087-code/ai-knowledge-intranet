@@ -86,7 +86,24 @@ def compare(
     return errors, notes
 
 
+def _ensure_utf8_stdio() -> None:
+    """Windows 控制台默认 cp1252，打印中文会抛 UnicodeEncodeError。
+
+    不能只靠 workflow 里的 PYTHONIOENCODING：本工具也会被本地和其它环境
+    直接调用，所以在进程内自愈，失败也不影响判定结果。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):  # pragma: no cover - 已重定向到不可改的流
+            pass
+
+
 def main(argv: Optional[List[str]] = None) -> int:
+    _ensure_utf8_stdio()
     parser = argparse.ArgumentParser(description="校验 CI 依赖清单与发布清单版本一致")
     parser.add_argument("--shipped", default="requirements.txt", help="发布清单路径")
     parser.add_argument("--ci", default="requirements-ci.txt", help="CI 清单路径")

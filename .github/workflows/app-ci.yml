@@ -55,6 +55,10 @@ jobs:
 
       - name: CI dependency list consistency
         working-directory: app
+        env:
+          # Windows 控制台默认 cp1252；脚本自身也会自愈，这里是第一道防线
+          PYTHONIOENCODING: utf-8
+          PYTHONUTF8: "1"
         run: python tools/check_ci_requirements.py
 
       - name: Byte-compile all sources
