@@ -94,11 +94,20 @@ class InfographicRenderer:
     def _load_font(self, size: int):
         """加载中文字体，macOS 优先用系统字体"""
         import os as _os
+        # 只列 macOS 路径的话，Linux/Windows 服务器永远退化成默认位图字体，
+        # 中文全是豆腐块。跨平台把常见中文字体路径都列上。
         font_paths = [
             "/System/Library/Fonts/PingFang.ttc",
             "/System/Library/Fonts/STHeiti Light.ttc",
             "/System/Library/Fonts/Helvetica.ttc",
             "/Library/Fonts/Arial Unicode.ttf",
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+            "/usr/share/fonts/truetype/arphic/uming.ttc",
+            "C:/Windows/Fonts/msyh.ttc",
+            "C:/Windows/Fonts/simhei.ttf",
+            "C:/Windows/Fonts/simsun.ttc",
         ]
         for p in font_paths:
             if _os.path.exists(p):
@@ -106,7 +115,12 @@ class InfographicRenderer:
                     return ImageFont.truetype(p, size)
                 except Exception:  # noqa: S110
                     pass
-        return ImageFont.load_default()
+        # 兜底：Pillow 10.1+ 的 load_default 支持 size，渲染出的字号才正常；
+        # 更老的 Pillow 不接受该参数，退回无参调用。
+        try:
+            return ImageFont.load_default(size=size)
+        except TypeError:
+            return ImageFont.load_default()
 
     def _create_base(self) -> Image.Image:
         """创建画布"""

@@ -495,7 +495,7 @@ class PPTRenderer:
 
         toc_items = [s.get("heading", "Section") for s in sections]
         if sources:
-            toc_items.append("References")
+            toc_items.append("参考资料")
         if toc_items:
             self.add_toc(prs, toc_items)
 
@@ -524,7 +524,7 @@ class PPTRenderer:
 
         if sources:
             self.add_sources(prs, sources)
-        self.add_ending(prs, "Thank You", title)
+        self.add_ending(prs, "谢谢观看", title)
 
         os.makedirs(output_dir, exist_ok=True)
         safe = "".join(c for c in title if c.isalnum() or c in " _-").strip()[:30]
@@ -543,7 +543,11 @@ class PPTRenderer:
         Auto-detects section type from heading keywords.
         """
         def strip_prefix(line):
-            m = re.match(r"^[-*]\s+", line.strip())
+            # 这个正则必须有捕获组：原来写的是 `^[-*]\s+`（无捕获）却取
+            # m.group(1)，遇到任何以 "- " 开头的条目就抛
+            # IndexError: no such group——LLM 输出里最常见的列表写法，
+            # 会让整份 PPT 直接生成失败。
+            m = re.match(r"^[-*]\s+(.*)$", line.strip())
             return m.group(1).strip() if m else line.strip()
 
         sections, current, current_body = [], None, []
@@ -565,9 +569,14 @@ class PPTRenderer:
                     sections.append(current)
                 lw = heading.lower()
                 sec_type = "content"
-                if any(k in lw for k in ["conclusion", "recommend", "summary", "outlook"]):
+                # 关键词必须同时覆盖中英文：本系统的 LLM 输出是中文，
+                # 只认英文词会让"## 总结""## 对比分析"永远退化成普通正文页，
+                # 结论页与对比页实际上永远不会被生成。
+                if any(k in lw for k in ["conclusion", "recommend", "summary", "outlook",
+                                        "总结", "结论", "展望", "建议", "小结"]):
                     sec_type = "conclusion"
-                elif any(k in lw for k in ["compare", "contrast", "vs"]):
+                elif any(k in lw for k in ["compare", "contrast", "vs",
+                                          "对比", "比较", "相比"]):
                     sec_type = "two_column"
                 current = {"heading": heading, "body": [], "type": sec_type}
                 current_body = []
