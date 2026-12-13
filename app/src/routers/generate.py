@@ -321,6 +321,10 @@ def _run_tts(task_id: str, request: TTSGenerateRequest) -> None:
                 output_dir=str(TTS_OUTPUT_DIR),
                 with_subtitle=request.with_subtitle
             )
+            # 生成器失败时返回 {"error": ...}（不再返回空路径假装成功）
+            if "error" in result:
+                task_update(task_id, "error", result["error"])
+                return
             # 生成器内部自行命名，落盘后补上归属前缀，避免产生无主文件
             mp3_path = str(adopt(result["mp3"]))
             srt_path: Path | None = adopt(result["srt"]) if result.get("srt") else None

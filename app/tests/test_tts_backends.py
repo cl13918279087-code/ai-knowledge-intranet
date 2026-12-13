@@ -62,13 +62,19 @@ def test_say_fallback_disabled_without_ffmpeg(tts, monkeypatch, tmp_path):
 
 
 def test_dialogue_requires_ffmpeg(tts, monkeypatch):
+    """缺 ffmpeg 时必须明确失败。
+
+    旧断言是"返回 None"——那等于把"没有文件"交给上层，而上层会据此回报
+    成功，用户点下载才发现是空的。现在改成抛 RuntimeError。
+    """
     monkeypatch.setattr(tts, "HAVE_FFMPEG", False)
     renderer = tts.TTSRenderer()
-    result = renderer.synthesize_dialogue(
-        script=[{"role": "host", "text": "测试"}],
-        output_path=str(Path("/tmp") / "nope.mp3"),
-    )
-    assert result is None
+    with pytest.raises(RuntimeError) as excinfo:
+        renderer.synthesize_dialogue(
+            script=[{"role": "host", "text": "测试"}],
+            output_path=str(Path("/tmp") / "nope.mp3"),
+        )
+    assert "ffmpeg" in str(excinfo.value)
 
 
 def test_health_reports_tts_backend():

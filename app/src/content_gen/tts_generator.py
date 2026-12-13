@@ -69,11 +69,17 @@ def clean_text_for_speech(text: str) -> str:
     仅保留适合朗读的自然语言内容
     """
     # 移除 URL（http/https 链接）
-    text = re.sub(r'https?://[^\s，。！？；、：]+', '', text)
+    # 右括号必须排除在 URL 字符集之外：否则 "![图](http://x/y.png)" 里的 ")"
+    # 被当成 URL 的一部分吞掉，图片引用只剩一个光秃秃的 "!("。
+    text = re.sub(r'https?://[^\s，。！？；、：（）()\[\]【】<>]+', '', text)
+    # 先移除图片引用 ![xxx](url)，再移除普通链接：
+    # 顺序反了的话，图片的 "![alt](url)" 会先被链接规则吃掉成 "alt"，留下 "!"。
+    text = re.sub(r'!\[[^\]]*\]\([^)]*\)', '', text)
     # 移除 Markdown 链接文字 [xxx](url) → xxx
-    text = re.sub(r'\[[^\]]*\]\([^)]+\)', lambda m: m.group(1) if m.group(1) else '', text)
-    # 移除图片引用 ![xxx](url)
-    text = re.sub(r'!\[[^\]]*\]\([^)]+\)', '', text)
+    # 这个正则必须有捕获组：原来写的是 \([^)]+\)（无捕获）却在替换函数里取
+    # m.group(1)，遇到相对路径链接（如 [文档](./local/path)）会抛
+    # IndexError: no such group，整个 TTS 生成直接失败。
+    text = re.sub(r'\[([^\]]*)\]\([^)]*\)', lambda m: m.group(1), text)
     # 移除引用标记 [1] [2] [来源] 等
     text = re.sub(r'\[[^\]]{1,20}\]', '', text)
     # 移除邮箱地址
@@ -235,6 +241,19 @@ def generate_subtitle_vtt(text: str = None, script: list = None) -> str:
             t += dur_d + 0.3
 
     return "\n".join(lines)
+
+
+def _stereo_pan_filter(is_host: bool) -> str:
+    """单声道转双声道时的声道滤镜。
+
+    主持人只进左声道、嘉宾只进右声道——这是"双声道播客"的核心。
+    旧实现两个分支返回同一个滤镜（都是 c0=c0|c1=c0），嘉宾被复制到正中间，
+    听感上两个人挤在一起，声道分离等于没做。
+    """
+    vol = 0.9 if is_host else 0.8
+    if is_host:
+        return f"volume={vol},pan=stereo|c0=c0|c1=0"
+    return f"volume={vol},pan=stereo|c0=0|c1=c0"
 
 
 def _say_to_mp3(text: str, voice: str, output_path: str,
@@ -402,7 +421,9 @@ class TTSRenderer:
         # 后续的声道分离/拼接/响度归一化全部依赖 ffmpeg；
         # Windows/Linux 未安装时应在入口就说清楚，而不是生成半截文件。
         if not HAVE_FFMPEG:
-            return None
+            # 声道分离/拼接/响度归一化全都依赖 ffmpeg。缺依赖时必须明确失败：
+            # 原来这里 return None，调用方会拿到一个"成功但没有文件"的响应。
+            raise RuntimeError("未安装 ffmpeg，无法生成双人播客（需要 ffmpeg 做声道分离与拼接）")
         left_voice  = EDGE_MAP.get(HOST_VOICE,  "zh-CN-XiaoxiaoNeural")
         right_voice = EDGE_MAP.get(GUEST_VOICE, "zh-CN-YunxiNeural")
         PYTHON_BIN = os.environ.get("AIKB_PYTHON", sys.executable)
@@ -436,7 +457,7 @@ class TTSRenderer:
                 segs.append((i, role, mp3))
 
         if not segs:
-            return output_path
+            raise RuntimeError("所有语音片段均合成失败，未生成音频")
 
         # Convert each mono MP3 → stereo WAV (48kHz), with volume + stereo pan
         # host→left only, guest→right only (zero the opposite channel)
@@ -446,13 +467,7 @@ class TTSRenderer:
             # mono input → stereo output
             # host: pan left, guest: pan right
             is_host = role == "host"
-            vol = 0.9 if is_host else 0.8
-            # Use amerge + volume for reliable mono→stereo
-            filter_str = (
-                f"volume={vol},pan=stereo|c0=c0|c1=c0"
-                if is_host else
-                f"volume={vol},pan=stereo|c0=c0|c1=c0"
-            )
+            filter_str = _stereo_pan_filter(is_host)
             r = subprocess.run([  # noqa: F841
                 "ffmpeg", "-y", "-i", mp3,
                 "-af", filter_str,
@@ -462,7 +477,7 @@ class TTSRenderer:
                 stereo_wavs.append((role, wav))
 
         if not stereo_wavs:
-            return output_path
+            raise RuntimeError("语音片段转双声道失败，未生成音频")
 
         # Concatenate all stereo WAVs
         concat_list = f"{TTS_DIR}/tts_concat.txt"
@@ -498,12 +513,13 @@ class TTSRenderer:
         if os.path.exists(concat_list):
             os.remove(concat_list)
 
+        if not os.path.exists(output_path):
+            raise RuntimeError("音频编码失败，未生成文件")
+
         if srt_output_path:
             _, srt_content = script_to_srt(script)
             with open(srt_output_path, 'w', encoding='utf-8') as f:
                 f.write(srt_content)
-
-        return output_path
 
         return output_path
 
@@ -846,10 +862,17 @@ def generate_tts(text: str = None, script: List[Dict] = None,
         srt_path = None
         if with_subtitle:
             srt_path = os.path.join(output_dir, f"podcast_{ts}.srt")
-        mp3_result = renderer.synthesize_dialogue(
-            script, mp3_path, srt_output_path=srt_path)
+        # 合成失败必须以 error 形式返回：返回空路径会让上层把"没有文件"
+        # 当成成功，用户点下载才发现是空的。
+        try:
+            mp3_result = renderer.synthesize_dialogue(
+                script, mp3_path, srt_output_path=srt_path)
+        except Exception as exc:  # noqa: BLE001
+            return {"error": f"TTS 合成失败: {exc}"}
+        if not mp3_result or not os.path.exists(mp3_result):
+            return {"error": "TTS 合成失败：未生成音频文件"}
         result = {"mp3": mp3_result}
-        if srt_path:
+        if srt_path and os.path.exists(srt_path):
             result["srt"] = srt_path
         return result
 
@@ -859,9 +882,14 @@ def generate_tts(text: str = None, script: List[Dict] = None,
         srt_path = None
         if with_subtitle:
             srt_path = os.path.join(output_dir, f"tts_{ts}.srt")
-        mp3_result = renderer.synthesize(text, mp3_path, srt_output_path=srt_path)
+        try:
+            mp3_result = renderer.synthesize(text, mp3_path, srt_output_path=srt_path)
+        except Exception as exc:  # noqa: BLE001
+            return {"error": f"TTS 合成失败: {exc}"}
+        if not mp3_result or not os.path.exists(mp3_result):
+            return {"error": "TTS 合成失败：未生成音频文件"}
         result = {"mp3": mp3_result}
-        if srt_path:
+        if srt_path and os.path.exists(srt_path):
             result["srt"] = srt_path
         return result
 
