@@ -99,6 +99,33 @@ def extract_text_from_xlsx(path: Path) -> str:
             raise RuntimeError(f"xlsx 解析失败（openpyxl: {e}，zip fallback 也失败）") from None
 
 
+def extract_text_from_xls(path: Path) -> str:
+    """旧版 .xls（Excel 97-2003 二进制）。
+
+    openpyxl 只支持 xlsx（zip+XML），对二进制 .xls 一定会抛异常；把它挂在
+    xlsx 提取器上，等于宣称支持却对每个 .xls 文件必然失败，而且报错写成
+    "xlsx 解析失败"，运维根本看不出是格式问题。这里改成显式区分：
+    有 xlrd 就解析，没有就给出可执行的处理办法。
+    """
+    try:
+        import xlrd
+    except ImportError:
+        raise ValueError(
+            "旧版 .xls（Excel 97-2003 二进制）需要 xlrd 才能解析；"
+            "当前环境未安装。请在 Excel 中另存为 .xlsx 后重新上传。"
+        ) from None
+
+    parts: List[str] = []
+    book: Any = xlrd.open_workbook(str(path))
+    for sheet in book.sheets():
+        parts.append(f"=== {sheet.name} ===")
+        for row_idx in range(sheet.nrows):
+            cells = [str(v).strip() for v in sheet.row_values(row_idx) if str(v).strip()]
+            if cells:
+                parts.append(" | ".join(cells))
+    return "\n".join(parts)
+
+
 def extract_text_from_pptx(path: Path) -> str:
     """python-pptx 提取 PPT 文本"""
     from pptx import Presentation
@@ -125,8 +152,15 @@ def extract_text_from_markdown(path: Path) -> str:
         line = re.sub(r'!\[[^\]]*\]\([^)]*\)', '', line)  # 删除 ![alt](url)
         # [text](url) → text，使用捕获组
         line = re.sub(r'\[([^\]]+)\]\([^)]*\)', r'\1', line)
-        line = re.sub(r'#{1,6}\s+', '', line)               # 标题标记
-        line = re.sub(r'[*_`~]+', '', line)                  # 粗斜体等
+        # 标题标记必须锚定行首：不锚定的话正文里的 "C# 语言" 会被剪成
+        # "C语言"、"见 # 3 节" 会被剪成 "见 3 节"，正文被悄悄改坏。
+        line = re.sub(r'^\s{0,3}#{1,6}\s+', '', line)
+        # 强调符号只清真正的标记：反引号/星号/成对波浪号。
+        # 下划线不能见一个删一个——"user_id""snake_case" 这类标识符会被
+        # 抹成 "userid""snakecase"，技术类文档的关键词检索直接失效。
+        line = re.sub(r'[*`]+', '', line)
+        line = re.sub(r'~~', '', line)
+        line = re.sub(r'(?<![0-9A-Za-z])_+|_+(?![0-9A-Za-z])', '', line)
         line = line.strip()
         if line:
             cleaned.append(line)
@@ -183,7 +217,7 @@ EXTRACTORS = {
     ".md":   extract_text_from_markdown,
     ".txt":  extract_text_from_txt,
     ".xlsx": extract_text_from_xlsx,
-    ".xls":  extract_text_from_xlsx,
+    ".xls":  extract_text_from_xls,
     ".pptx": extract_text_from_pptx,
     ".png":  extract_text_from_image,
     ".jpg":  extract_text_from_image,
@@ -230,6 +264,38 @@ def chunk_text(text: str, chunk_size: int = CHUNK_SIZE, overlap: int = CHUNK_OVE
 
 # ── 4. 向量化入库 ─────────────────────────────────────────────
 
+def _purge_source_chunks(client, filename: str) -> int:
+    """删除某文档的全部旧块，返回删除条数。
+
+    必须带 `source` 过滤：旧实现用 `scroll_filter=None` 把整库分页扫一遍
+    （还要 with_payload）再在本地挑 source 匹配的，单次上传的代价是 O(全库)，
+    语料一多万次上传就是灾难。
+    """
+    from qdrant_client import models
+
+    source_filter = models.Filter(
+        must=[models.FieldCondition(key="source", match=models.MatchValue(value=filename))]
+    )
+    deleted = 0
+    offset = None
+    while True:
+        results, offset = client.scroll(
+            collection_name=COLLECTION_NAME,
+            scroll_filter=source_filter,
+            limit=200,
+            offset=offset,
+            with_payload=False,
+            with_vectors=False,
+        )
+        to_delete = [rec.id for rec in results]
+        if to_delete:
+            client.delete(collection_name=COLLECTION_NAME, points_selector=to_delete)
+            deleted += len(to_delete)
+        if offset is None or not results:
+            break
+    return deleted
+
+
 def vectorize_file(filename: str, original_name: str | None = None, classification: str | None = None, owner: str | None = None) -> dict:
     """
     Vectorize a single file, return statistics.
@@ -250,7 +316,14 @@ def vectorize_file(filename: str, original_name: str | None = None, classificati
     print(f"[vectorize_file] [{filename}] extract_text done, chars={len(text)}, took={time.time()-t0:.1f}s", flush=True)
     if not text:
         logger.warning(f"[Vectorizer] {filename} 提取不到文本，内容可能为空")
-        return {"filename": filename, "status": "empty", "chunks": 0}
+        # 旧块必须一起清掉：重传同名文件、这次却提取不到文本（被换成扫描件或
+        # 加了密码的 PDF）时，若直接返回，库里留着上一版内容——接口报 empty，
+        # 检索却继续命中旧版本，用户以为文件已更新，拿到的却是旧答案。
+        from model_cache import get_qdrant_client as _get_client
+
+        removed = _purge_source_chunks(_get_client(), filename)
+        logger.info(f"[Vectorizer] {filename} 无可用文本，已清理旧块 {removed} 个")
+        return {"filename": filename, "status": "empty", "chunks": 0, "deleted_old": removed}
 
     # 分块
     t1 = time.time()
@@ -270,30 +343,7 @@ def vectorize_file(filename: str, original_name: str | None = None, classificati
     client = get_qdrant_client()
 
     # ── 软删除旧版本 ──────────────────────────────────────────
-    deleted = 0
-    offset = None
-    while True:
-        results, offset = client.scroll(
-            collection_name=COLLECTION_NAME,
-            scroll_filter=None,
-            limit=200,
-            offset=offset,
-            with_payload=True,
-            with_vectors=False
-        )
-        to_delete = [
-            p.id for p in results
-            if p.payload and p.payload.get("source") == filename
-        ]
-        if to_delete:
-            client.delete(
-                collection_name=COLLECTION_NAME,
-                points_selector=to_delete
-            )
-            deleted += len(to_delete)
-        if offset is None:
-            break
-
+    deleted = _purge_source_chunks(client, filename)
     logger.info(f"[Vectorizer] 删除旧版本: {deleted} chunks")
 
     # ── 批量 Upsert ──────────────────────────────────────────

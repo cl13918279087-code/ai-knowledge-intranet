@@ -62,7 +62,9 @@ def vectorize_document(
         classification=classification,
         owner=owner,
     )
-    logger.info(f"Vectorized: {file_path}, chunks: {result.get('chunk_count', 0)}")
+    # vectorize_file 返回的键是 "chunks"；原来取 "chunk_count" 永远取不到，
+    # 于是每条向量化日志都写 "chunks: 0"，运维据此判断就是"没入库"。
+    logger.info(f"Vectorized: {file_path}, chunks: {result.get('chunks', 0)}")
     return result
 
 
