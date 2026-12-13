@@ -34,7 +34,7 @@ def run(root: Path) -> subprocess.CompletedProcess:
 
 
 def test_clean_tree_passes(tmp_path):
-    (tmp_path / "a.md").write_text("# 标题\n\n正文\n", encoding="utf-8")
+    (tmp_path / "a.md").write_text("# 标题\n\n正文\n", encoding="utf-8", newline="\n")
     result = run(tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "0 个错误" in result.stdout
@@ -56,32 +56,33 @@ def test_crlf_is_an_error(tmp_path):
 
 def test_missing_trailing_newline_is_only_a_warning(tmp_path):
     """只警告不失败：这条规则历史上误伤过正常文件，把它升级成错误会逼人绕过门禁。"""
-    (tmp_path / "a.md").write_text("# 标题", encoding="utf-8")
+    (tmp_path / "a.md").write_text("# 标题", encoding="utf-8", newline="\n")
     result = run(tmp_path)
     assert result.returncode == 0, result.stdout
     assert "缺少换行" in result.stdout
 
 
 def test_broken_relative_link_is_an_error(tmp_path):
-    (tmp_path / "a.md").write_text("[看这个](./b.md)\n", encoding="utf-8")
+    (tmp_path / "a.md").write_text("[看这个](./b.md)\n", encoding="utf-8", newline="\n")
     result = run(tmp_path)
     assert result.returncode == 1
     assert "断链" in result.stdout
 
 
 def test_existing_link_and_external_links_pass(tmp_path):
-    (tmp_path / "b.md").write_text("# b\n", encoding="utf-8")
+    (tmp_path / "b.md").write_text("# b\n", encoding="utf-8", newline="\n")
     (tmp_path / "a.md").write_text(
         "[内部](./b.md)\n[锚点](#小节)\n[外部](https://example.com/x)\n[邮件](mailto:a@b.c)\n",
         encoding="utf-8",
+        newline="\n",
     )
     result = run(tmp_path)
     assert result.returncode == 0, result.stdout
 
 
 def test_link_with_anchor_resolves_by_path_only(tmp_path):
-    (tmp_path / "b.md").write_text("# b\n", encoding="utf-8")
-    (tmp_path / "a.md").write_text("[内部](./b.md#小节)\n", encoding="utf-8")
+    (tmp_path / "b.md").write_text("# b\n", encoding="utf-8", newline="\n")
+    (tmp_path / "a.md").write_text("[内部](./b.md#小节)\n", encoding="utf-8", newline="\n")
     assert run(tmp_path).returncode == 0
 
 
@@ -97,7 +98,7 @@ def test_skip_dirs_are_ignored(tmp_path):
     skip = tmp_path / "node_modules" / "pkg"
     skip.mkdir(parents=True)
     (skip / "bad.md").write_bytes(b"\xef\xbb\xbf# bad\r\n")
-    (tmp_path / "a.md").write_text("# 好\n", encoding="utf-8")
+    (tmp_path / "a.md").write_text("# 好\n", encoding="utf-8", newline="\n")
     result = run(tmp_path)
     assert result.returncode == 0, result.stdout
     assert "检查文件数: 1" in result.stdout
