@@ -1363,3 +1363,167 @@ def test_download_doc_serves_existing_file(docs_client):
     assert response.status_code == 200
     assert response.content.decode("utf-8") == "正文"
 
+
+
+# ---------- TTS 单条模式与信息图渲染 ----------
+
+
+def test_run_tts_single_mode_succeeds(docs_client, monkeypatch, tmp_path):
+    """单条模式的成功路径此前零覆盖——它其实一直是坏的（见下条用例）。"""
+    import content_gen.tts_generator as tts_mod
+    import routers.generate as gen_router
+    from schemas import TTSGenerateRequest
+
+    out = tmp_path / "audio"
+    monkeypatch.setattr(gen_router, "TTS_OUTPUT_DIR", out, raising=False)
+
+    written = {}
+
+    class _Renderer:
+        def __init__(self, voice=None):
+            self.voice = voice
+
+        def synthesize(self, text, path, srt_output_path=None):
+            written["text"] = text
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            Path(path).write_bytes(b"ID3")
+            written["path"] = path
+            if srt_output_path:
+                Path(srt_output_path).write_text("1\n00:00:00,000 --> 00:00:01,000\n你好\n", encoding="utf-8")
+                written["srt"] = srt_output_path
+
+    monkeypatch.setattr(tts_mod, "TTSRenderer", _Renderer, raising=False)
+
+    task_id = "t-tts-ok"
+    gen_router.task_put(task_id, "tts")
+    gen_router._run_tts(task_id, TTSGenerateRequest(text="你好世界", with_subtitle=True))
+
+    state = _task_state(task_id)
+    assert state["status"] == "ok", state
+    assert written["text"] == "你好世界"
+    result = state["result"]
+    assert result["status"] == "ok"
+    assert result["filename"].endswith(".mp3")
+    # 归属前缀：落盘文件名必须带用户名，否则产生无主文件
+    assert result["filename"] != "tts.mp3"
+    assert Path(result["filepath"]).exists()
+    assert result["subtitle_file"].endswith(".srt")
+    assert "-->" in result["subtitle_vtt"]
+
+
+def test_run_tts_single_mode_without_subtitle_omits_subtitle(docs_client, monkeypatch, tmp_path):
+    import content_gen.tts_generator as tts_mod
+    import routers.generate as gen_router
+    from schemas import TTSGenerateRequest
+
+    out = tmp_path / "audio2"
+    monkeypatch.setattr(gen_router, "TTS_OUTPUT_DIR", out, raising=False)
+
+    class _Renderer:
+        def __init__(self, voice=None):
+            pass
+
+        def synthesize(self, text, path, srt_output_path=None):
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            Path(path).write_bytes(b"ID3")
+
+    monkeypatch.setattr(tts_mod, "TTSRenderer", _Renderer, raising=False)
+
+    task_id = "t-tts-nosrt"
+    gen_router.task_put(task_id, "tts")
+    gen_router._run_tts(task_id, TTSGenerateRequest(text="只有音频"))
+
+    state = _task_state(task_id)
+    assert state["status"] == "ok", state
+    assert "subtitle_file" not in state["result"]
+
+
+def test_run_tts_single_mode_uses_retrieved_text(docs_client, monkeypatch, tmp_path):
+    """query 模式必须把检索到的正文交给合成器，而不是把 query 本身念出来。"""
+    import content_gen.tts_generator as tts_mod
+    import routers.generate as gen_router
+    from schemas import TTSGenerateRequest
+
+    out = tmp_path / "audio3"
+    monkeypatch.setattr(gen_router, "TTS_OUTPUT_DIR", out, raising=False)
+    monkeypatch.setattr(
+        gen_router, "_build_synth_context",
+        lambda q, k, m: ("检索到的正文内容", [("文档", 1, 0.9, "片段")]), raising=False,
+    )
+
+    seen = {}
+
+    class _Renderer:
+        def __init__(self, voice=None):
+            pass
+
+        def synthesize(self, text, path, srt_output_path=None):
+            seen["text"] = text
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            Path(path).write_bytes(b"ID3")
+
+    monkeypatch.setattr(tts_mod, "TTSRenderer", _Renderer, raising=False)
+
+    task_id = "t-tts-query"
+    gen_router.task_put(task_id, "tts")
+    gen_router._run_tts(task_id, TTSGenerateRequest(query="什么是向量检索"))
+
+    assert _task_state(task_id)["status"] == "ok"
+    assert seen["text"] == "检索到的正文内容"
+
+
+def test_run_infographic_llm_text_path_renders(docs_client, monkeypatch, tmp_path):
+    import content_gen.infographic_generator as info_mod
+    import routers.generate as gen_router
+    from schemas import InfographicGenerateRequest
+
+    captured = {}
+
+    def _fake_generate(**kwargs):
+        captured.update(kwargs)
+        target = tmp_path / "info.png"
+        target.write_bytes(b"\x89PNG\r\n\x1a\n")
+        return str(target)
+
+    monkeypatch.setattr(info_mod, "generate_infographic", _fake_generate, raising=False)
+
+    task_id = "t-info-ok"
+    gen_router.task_put(task_id, "infographic")
+    gen_router._run_infographic(
+        task_id, InfographicGenerateRequest(topic="主题", llm_text="一段现成文案")
+    )
+
+    state = _task_state(task_id)
+    assert state["status"] == "ok", state
+    assert state["result"]["filename"] == "info.png"
+    assert captured["llm_text"] == "一段现成文案"
+    assert captured["layout"] == "stats" or captured["layout"]
+
+
+def test_run_infographic_rejects_non_json_llm_output(docs_client, monkeypatch):
+    """解析失败不得生成文件——否则会得到一张内容为空的信息图。"""
+    import content_gen.infographic_generator as info_mod
+    import routers.generate as gen_router
+    from schemas import InfographicGenerateRequest
+
+    def _must_not_render(**kwargs):
+        raise AssertionError("LLM 未返回有效 JSON 时不应调用渲染器")
+
+    monkeypatch.setattr(info_mod, "generate_infographic", _must_not_render, raising=False)
+    monkeypatch.setattr(
+        gen_router, "_build_synth_context",
+        lambda q, k, m: ("参考资料", [("文档", 1, 0.9, "片段")]), raising=False,
+    )
+    monkeypatch.setattr(
+        gen_router, "ollama_generate", lambda *a, **k: {"response": "这不是 JSON"}, raising=False,
+    )
+
+    task_id = "t-info-bad"
+    gen_router.task_put(task_id, "infographic")
+    gen_router._run_infographic(
+        task_id, InfographicGenerateRequest(topic="主题", query="查询")
+    )
+
+    state = _task_state(task_id)
+    assert state["status"] == "error"
+    assert "JSON" in state["message"]

@@ -364,12 +364,16 @@ def _run_tts(task_id: str, request: TTSGenerateRequest) -> None:
             srt_output_path=str(srt_out) if srt_out else None
         )
 
+        # 单条模式落盘的是 mp3_out/srt_out；这里曾误用 dialogue 分支的
+        # mp3_path/srt_path（未赋值），导致单条模式必然抛 UnboundLocalError，
+        # 表现成"每次生成语音都失败"。
         response = {
             "status": "ok", "type": "audio",
-            "filepath": str(mp3_path),
+            "filepath": str(mp3_out),
             "filename": mp3_name,
             "format": "audio/mp3"
         }
+        srt_path = srt_out
         if srt_path and srt_path.exists():
             response["subtitle_file"] = srt_path.name
             response["subtitle_path"] = f"/api/download/{srt_path.name}"
