@@ -210,6 +210,13 @@ def extract_text(path: Path) -> Tuple[str, str]:
 def chunk_text(text: str, chunk_size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) -> List[str]:
     if not text:
         return []
+    # 重叠必须小于块长：否则步进量 <= 0，while 永远不结束，上传任务会卡在
+    # running 且没有任何日志（调用方还在等它返回）。
+    if chunk_size <= 0 or overlap < 0 or overlap >= chunk_size:
+        raise ValueError(
+            "chunk_size 必须为正且 overlap 必须小于 chunk_size："
+            f"chunk_size={chunk_size}, overlap={overlap}"
+        )
     chunks = []
     start = 0
     while start < len(text):
