@@ -89,9 +89,19 @@ def verify_url_signature(signature: str, token: str, timestamp: str, nonce: str,
     return hmac.compare_digest(expected, signature)
 
 def pkcs7_unpad(data: bytes) -> bytes:
-    """移除PKCS7填充"""
+    """移除PKCS7填充。
+
+    旧实现有三个问题：空输入 `data[-1]` 直接 IndexError；只检查 1..32 却不检查
+    填充长度是否超过数据长度；也从不校验填充字节是否真的都是同一个值。
+    于是畸形/被截断的密文会被「静默剪掉一段」当成合法明文继续解析，
+    上层只能看到一条解析不出内容的空消息。
+    """
+    if not data:
+        return data
     pad_len = data[-1]
-    if pad_len < 1 or pad_len > 32:
+    if pad_len < 1 or pad_len > 32 or pad_len > len(data):
+        return data
+    if data[-pad_len:] != bytes([pad_len]) * pad_len:
         return data
     return data[:-pad_len]
 
@@ -107,26 +117,43 @@ def aes_decrypt(encrypted: bytes, aes_key: str) -> Optional[str]:
         if len(key) != 32:
             return None
 
-        # 前16字节是IV
+        # 前16字节是IV；密文必须是 16 字节的正整数倍，否则 CBC 解密必然出错
+        if len(encrypted) <= 16:
+            return None
         iv = encrypted[:16]
         cipher_text = encrypted[16:]
+        if len(cipher_text) % 16 != 0:
+            return None
 
         from Crypto.Cipher import AES
         cipher = AES.new(key, AES.MODE_CBC, iv)
         decrypted = pkcs7_unpad(cipher.decrypt(cipher_text))
 
         # 格式：4字节随机内容长度 + 内容 + 4字节应用AppId长度 + AppId
+        #
+        # 旧实现直接把长度字段当可信值去切片，从不检查是否越过缓冲区：
+        # 密文被截断时 `decrypted[4:4+msg_len]` 会安静地返回半截内容并当作
+        # 明文交给上层，解析出空 XML → 用户收到空回复，日志里却没有异常。
+        # 长度越界必须直接判定解密失败。
+        if len(decrypted) < 8:
+            print("[WeCom] AES解密失败: 明文长度不足 8 字节")
+            return None
+
         msg_len = struct.unpack(">I", decrypted[:4])[0]
+        if 4 + msg_len + 4 > len(decrypted):
+            print(f"[WeCom] AES解密失败: 内容长度越界(msg_len={msg_len})")
+            return None
         from_bytes = decrypted[4:4 + msg_len].decode("utf-8", errors="replace")
 
-        # 验证 AppId（防中间人攻击）
-        if msg_len + 4 + 4 <= len(decrypted):
-            appid_len = struct.unpack(">I", decrypted[4 + msg_len:4 + msg_len + 4])[0]
-            appid_bytes = decrypted[4 + msg_len + 4:4 + msg_len + 4 + appid_len]
-            appid = appid_bytes.decode("utf-8", errors="replace")
-            if appid and appid != WECOM_APP_ID:
-                print(f"[WeCom] AppId 不匹配: 收到={appid}, 配置={WECOM_APP_ID}")
-                return None  # AppId 不匹配，拒绝处理
+        appid_len = struct.unpack(">I", decrypted[4 + msg_len:4 + msg_len + 4])[0]
+        if 4 + msg_len + 4 + appid_len > len(decrypted):
+            print(f"[WeCom] AES解密失败: AppId长度越界(appid_len={appid_len})")
+            return None
+        appid_bytes = decrypted[4 + msg_len + 4:4 + msg_len + 4 + appid_len]
+        appid = appid_bytes.decode("utf-8", errors="replace")
+        if appid and appid != WECOM_APP_ID:
+            print(f"[WeCom] AppId 不匹配: 收到={appid}, 配置={WECOM_APP_ID}")
+            return None  # AppId 不匹配，拒绝处理
 
         return from_bytes
     except Exception as e:
@@ -178,15 +205,34 @@ def parse_msg_xml(xml_str: str) -> dict:
         for child in root:
             result[child.tag] = child.text or ""
         return result
-    except:
+    except Exception:
+        # XML 来自外部（企业微信或伪造请求），解析不了就当空消息；
+        # 但不能用裸 except，否则 KeyboardInterrupt/SystemExit 也会被吞掉。
         return {}
 
 # ============ 消息回复 ============
 
+# access_token 缓存：企业微信的 token 有效期 7200 秒且属于「有配额的外部调用」，
+# 旧实现每条回复都重新换一次，等于每条消息多一次 HTTPS 往返，消息量大时
+# 还会撞上企业微信的频率限制，把回复整体变成"无 access_token，跳过回复"。
+_token_cache: dict = {"token": None, "expires_at": 0.0}
+_TOKEN_SAFETY_MARGIN = 300  # 提前 5 分钟过期，避免边界上用到刚失效的 token
+
+
+def invalidate_access_token() -> None:
+    """清空 token 缓存（换 secret、收到 40014 之类错误时调用）。"""
+    _token_cache["token"] = None
+    _token_cache["expires_at"] = 0.0
+
+
 def get_access_token() -> Optional[str]:
-    """获取应用 access_token"""
+    """获取应用 access_token（带缓存）"""
     if not WECOM_APP_ID or not WECOM_APP_SECRET:
         return None
+    now = time.time()
+    cached = _token_cache["token"]
+    if cached and now < float(_token_cache["expires_at"]):
+        return cached
     import urllib.request
     import json
     corp_id = WECOM_CORP_ID if WECOM_CORP_ID else WECOM_APP_ID
@@ -195,7 +241,13 @@ def get_access_token() -> Optional[str]:
         with urllib.request.urlopen(url, timeout=10) as r:
             resp = json.loads(r.read())
             if resp.get("errcode") == 0:
-                return resp.get("access_token")
+                token = resp.get("access_token")
+                if token:
+                    expires_in = int(resp.get("expires_in") or 7200)
+                    ttl = max(0, expires_in - _TOKEN_SAFETY_MARGIN)
+                    _token_cache["token"] = token
+                    _token_cache["expires_at"] = now + ttl
+                return token
     except Exception as e:
         print(f"[WeCom] get_access_token failed: {e}")
     return None
@@ -247,6 +299,16 @@ def _sync_rag_query(question: str) -> str:
         return str(result).strip() if result else "抱歉，生成回答失败。"
     except Exception as e:
         return f"抱歉，检索服务异常：{e}"
+
+async def send_text_message_async(user_id: str, content: str, agent_id: str = None) -> bool:
+    """在线程池里发送应用消息。
+
+    `send_text_message` 内部是同步 `urllib.request.urlopen(timeout=10)`。
+    回调处理函数是 `async`，直接调用会把 uvicorn worker 卡住最多 10 秒——
+    这跟模块自己在 `_sync_rag_query` 里"避免阻塞 worker"的写法是矛盾的。
+    """
+    return await asyncio.to_thread(send_text_message, user_id, content, agent_id=agent_id)
+
 
 async def rag_query(question: str, user_id: str = None) -> str:
     """调用本地 RAG 服务进行问答（线程池执行，避免阻塞）"""
@@ -570,7 +632,7 @@ async def wecom_callback(request: Request):
             if now - last_time < _MESSAGE_TTL:
                 remaining = int(_MESSAGE_TTL - (now - last_time))
                 print(f"[WeCom] 消息去重（内容hash={msg_key[:50]}...），忽略重复推送，剩余TTL={remaining}s")
-                send_text_message(from_user, f"⚠️ 检测到重复内容，请稍后再试或修改表述。\n\n剩余等待时间：约 {remaining} 秒", agent_id=agent_id)
+                await send_text_message_async(from_user, f"⚠️ 检测到重复内容，请稍后再试或修改表述。\n\n剩余等待时间：约 {remaining} 秒", agent_id=agent_id)
                 return PlainTextResponse("success")
         _recent_messages[msg_key] = (now, True)
         # 清理过期条目
@@ -633,75 +695,75 @@ async def wecom_callback(request: Request):
         # 直接去检索知识库回答——命令形同不存在。
         if is_long_summary_cmd or is_summary_cmd:
             if not payload:
-                send_text_message(from_user, "📝 请提供要摘要的文本，例如：\n摘要：这里是被摘要的文本内容...", agent_id=agent_id)
+                await send_text_message_async(from_user, "📝 请提供要摘要的文本，例如：\n摘要：这里是被摘要的文本内容...", agent_id=agent_id)
             else:
                 level = "long" if is_long_summary_cmd else "short"
                 answer = await summarize_text(payload, level=level)
-                send_text_message(from_user, answer, agent_id=agent_id)
+                await send_text_message_async(from_user, answer, agent_id=agent_id)
 
         elif cmd == "报告" or cmd == "综合报告":
             if not payload:
-                send_text_message(from_user, "📋 请提供报告主题，例如：\n报告：AI在银行业的应用趋势", agent_id=agent_id)
+                await send_text_message_async(from_user, "📋 请提供报告主题，例如：\n报告：AI在银行业的应用趋势", agent_id=agent_id)
             else:
                 answer = await synthesize_report(payload, top_k=5)
-                send_text_message(from_user, answer, agent_id=agent_id)
+                await send_text_message_async(from_user, answer, agent_id=agent_id)
 
         elif cmd == "检索" or cmd == "search":
             if not payload:
-                send_text_message(from_user, "🔍 请提供检索关键词，例如：\n检索：人力资源管理", agent_id=agent_id)
+                await send_text_message_async(from_user, "🔍 请提供检索关键词，例如：\n检索：人力资源管理", agent_id=agent_id)
             else:
                 answer = await search_knowledge(payload, top_k=5)
-                send_text_message(from_user, answer, agent_id=agent_id)
+                await send_text_message_async(from_user, answer, agent_id=agent_id)
 
         elif cmd == "ppt" or cmd == "幻灯" or cmd == "slide":
             if not payload:
-                send_text_message(from_user, "📊 请提供PPT主题，例如：\nppt：银行业数字化转型", agent_id=agent_id)
+                await send_text_message_async(from_user, "📊 请提供PPT主题，例如：\nppt：银行业数字化转型", agent_id=agent_id)
             else:
                 await asyncio.sleep(0.1)  # 让出事件循环
-                send_text_message(from_user, f"⏳ 正在为「{payload}」生成PPT，请稍候（约30秒）...", agent_id=agent_id)
+                await send_text_message_async(from_user, f"⏳ 正在为「{payload}」生成PPT，请稍候（约30秒）...", agent_id=agent_id)
                 answer = await generate_ppt_content(payload, top_k=3)
-                send_text_message(from_user, answer, agent_id=agent_id)
+                await send_text_message_async(from_user, answer, agent_id=agent_id)
 
         elif cmd == "信息图" or cmd == "infographic" or cmd == "图":
             if not payload:
-                send_text_message(from_user, "🖼️ 请提供信息图主题，例如：\n信息图：银行业数字化转型\n\n布局可选：article(默认)/timeline/comparison/stats\n风格可选：modern(默认)/gradient/elegant/fresh", agent_id=agent_id)
+                await send_text_message_async(from_user, "🖼️ 请提供信息图主题，例如：\n信息图：银行业数字化转型\n\n布局可选：article(默认)/timeline/comparison/stats\n风格可选：modern(默认)/gradient/elegant/fresh", agent_id=agent_id)
             else:
                 # 支持「信息图：主题 / 布局 / 风格」格式
                 parts = [p.strip() for p in payload.split("/")]
                 topic = parts[0]
                 layout = parts[1] if len(parts) > 1 else "article"
                 style = parts[2] if len(parts) > 2 else "modern"
-                send_text_message(from_user, f"⏳ 正在为「{topic}」生成信息图，请稍候...", agent_id=agent_id)
+                await send_text_message_async(from_user, f"⏳ 正在为「{topic}」生成信息图，请稍候...", agent_id=agent_id)
                 answer = await generate_infographic_content(topic, layout=layout, style=style, top_k=3)
-                send_text_message(from_user, answer, agent_id=agent_id)
+                await send_text_message_async(from_user, answer, agent_id=agent_id)
 
         elif cmd == "语音" or cmd == "tts" or cmd == "播客" or cmd == "podcast" or cmd == "音频":
             if not payload:
-                send_text_message(from_user, "🎙️ 请提供语音主题，例如：\n语音：银行业数字化转型趋势\n播客：AI技术发展前景\n\n说明：「语音」为单人播报，「播客」为双人对话风格", agent_id=agent_id)
+                await send_text_message_async(from_user, "🎙️ 请提供语音主题，例如：\n语音：银行业数字化转型趋势\n播客：AI技术发展前景\n\n说明：「语音」为单人播报，「播客」为双人对话风格", agent_id=agent_id)
             else:
                 is_podcast = cmd in ("播客", "podcast")
                 mode = "dialogue" if is_podcast else "single"
                 label = "双人播客" if is_podcast else "语音"
-                send_text_message(from_user, f"⏳ 正在生成{label}，请稍候...", agent_id=agent_id)
+                await send_text_message_async(from_user, f"⏳ 正在生成{label}，请稍候...", agent_id=agent_id)
                 answer = await generate_tts_content(payload, mode=mode, top_k=3)
-                send_text_message(from_user, answer, agent_id=agent_id)
+                await send_text_message_async(from_user, answer, agent_id=agent_id)
 
         elif cmd == "问答" or cmd == "qa":
             if not payload:
-                send_text_message(from_user, "❓ 请提供问题，例如：\n问答：绩效考核的最佳实践是什么？", agent_id=agent_id)
+                await send_text_message_async(from_user, "❓ 请提供问题，例如：\n问答：绩效考核的最佳实践是什么？", agent_id=agent_id)
             else:
                 answer = await rag_query(payload, user_id=from_user)
-                send_text_message(from_user, answer, agent_id=agent_id)
+                await send_text_message_async(from_user, answer, agent_id=agent_id)
 
         elif len(content) > 200 and not cmd:
             # 长文本且无有效命令前缀，提示用户使用浏览器
-            send_text_message(from_user, "📎 收到较长文本（超过200字），企业微信暂不支持长文本摘要功能。\n\n请使用浏览器访问 AI知识库（https://ai.chenli.uk/），在「文档摘要」功能中粘贴长文本进行摘要。", agent_id=agent_id)
+            await send_text_message_async(from_user, "📎 收到较长文本（超过200字），企业微信暂不支持长文本摘要功能。\n\n请使用浏览器访问 AI知识库（https://ai.chenli.uk/），在「文档摘要」功能中粘贴长文本进行摘要。", agent_id=agent_id)
 
         else:
             # 默认走 RAG 问答
             answer = await rag_query(content, user_id=from_user)
             print(f"[WeCom] rag_query完成, answer_len={len(answer) if answer else 0}")
-            send_ok = send_text_message(from_user, answer, agent_id=agent_id)
+            send_ok = await send_text_message_async(from_user, answer, agent_id=agent_id)
             print(f"[WeCom] send_text_message结果: {send_ok}")
 
         return PlainTextResponse("success")
@@ -711,7 +773,7 @@ async def wecom_callback(request: Request):
         event = msg.get("Event", "")
         if event == "enter_agent":
             welcome = "👋 您好！我是 AI 知识库助手。请直接发送问题，我来帮您检索相关内容。"
-            send_text_message(from_user, welcome, agent_id=agent_id)
+            await send_text_message_async(from_user, welcome, agent_id=agent_id)
         return PlainTextResponse("success")
 
     # ============ 其他消息类型 ============
