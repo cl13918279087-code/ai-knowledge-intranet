@@ -90,7 +90,9 @@ def client(monkeypatch) -> TestClient:
     monkeypatch.setattr(schemas, "get_qdrant_client", lambda: fake_qdrant, raising=False)
 
     # 检索：向量路径返回带属性的命中，混合路径返回已归一化的 dict
-    for module in (search_router, chat_router, synth_router):
+    # 注意 summarize 也在列表里：漏掉它的那个版本在本地跑是绿的（本机恰好跑着
+    # Ollama），到 CI 就直接 500 WinError 10061——用例不密闭时，本地“通过”毫无意义。
+    for module in (search_router, chat_router, synth_router, summarize_router):
         if hasattr(module, "semantic_search"):
             monkeypatch.setattr(module, "semantic_search", lambda *a, **k: [FakePoint()], raising=False)
         if hasattr(module, "bm25_search"):
@@ -113,6 +115,25 @@ def client(monkeypatch) -> TestClient:
             monkeypatch.setattr(
                 module, "ollama_generate", lambda *a, **k: {"response": "桩生成的答案"}, raising=False
             )
+
+    # 同时封住 schemas 上的原引用：任何在函数体内 `from schemas import` 的路径
+    # 都走它，光改 routers 模块属性拦不住真实 HTTP 调用。
+    monkeypatch.setattr(
+        schemas, "ollama_generate", lambda *a, **k: {"response": "桩生成的答案"}, raising=False
+    )
+
+    # 密闭性硬护栏：本文件所有用例都不应该碰网络。
+    # 这一条是流血换来的：最早版本漏掉了 summarize 的桩，本地因为机器上真跑着
+    # Ollama 所以全绿，到 CI（无 Ollama）就 500 WinError 10061。
+    # 本地有服务就不报错、CI 才报错，是最难查的一类假绿。
+    import urllib.request
+
+    def _no_network(*args, **kwargs):
+        raise AssertionError(
+            "用例不应该发起真实网络请求；请把对应的外部调用替换为桩"
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", _no_network)
 
     import security as sec
     from fastapi import FastAPI
