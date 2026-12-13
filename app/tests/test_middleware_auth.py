@@ -162,17 +162,17 @@ class _Req:
 
 
 class _Peer:
-    host = "10.0.0.9"
+    host = "203.0.113.77"
 
 
 def test_identifier_prefers_first_forwarded_ip():
-    req = _Req({"x-forwarded-for": " 198.51.100.7 , 10.0.0.1 "}, _Peer())
+    req = _Req({"x-forwarded-for": " 198.51.100.7 , 203.0.113.78 "}, _Peer())
     assert M.get_client_identifier(req) == "198.51.100.7"
 
 
 def test_identifier_falls_back_to_real_ip_then_peer():
     assert M.get_client_identifier(_Req({"x-real-ip": "203.0.113.5"}, _Peer())) == "203.0.113.5"
-    assert M.get_client_identifier(_Req({}, _Peer())) == "10.0.0.9"
+    assert M.get_client_identifier(_Req({}, _Peer())) == "203.0.113.77"
     assert M.get_client_identifier(_Req({}, None)) == "unknown"
 
 
