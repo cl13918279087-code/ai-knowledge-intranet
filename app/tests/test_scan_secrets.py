@@ -90,7 +90,10 @@ def test_github_token_is_reported(tmp_path):
 
 def test_generic_password_literal_is_reported(tmp_path):
     repo = make_repo(tmp_path)
-    (repo / "db.py").write_text('password = "s3cr3t-值-9"\n', encoding="utf-8")
+    # 拼出来而不是写成字面量：否则本文件自己就是一处命中，真实仓库扫描会变红
+    # （第一次提交就是这么被自己的门禁拦下来的——规则是对的，样本得让路）
+    literal = 'password = "' + "s3cr3t" + '-值-9"\n'
+    (repo / "db.py").write_text(literal, encoding="utf-8")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "init")
     assert run(repo, "--tree").returncode == 1
