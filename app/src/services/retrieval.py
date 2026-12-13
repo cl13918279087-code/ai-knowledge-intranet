@@ -68,7 +68,16 @@ def _cache_key(principal=None) -> str:
 
 
 def _empty_cache() -> dict:
-    return {"index": None, "docs": [], "tokenized": [], "init_done": threading.Event()}
+    # ids / payloads 与 docs 一一对应：BM25 只算得分，正文之外的「这条谁属、
+    # 来自哪个文件」必须留着，否则关键词命中的文档标题会全部变成 unknown。
+    return {
+        "index": None,
+        "docs": [],
+        "tokenized": [],
+        "ids": [],
+        "payloads": [],
+        "init_done": threading.Event(),
+    }
 
 
 def _build_index(cache_key: str, principal=None) -> dict:
@@ -90,6 +99,8 @@ def _build_index(cache_key: str, principal=None) -> dict:
     t0 = time_module.time()
     client = QdrantClient(url=QDRANT_URL)
     all_texts = []
+    all_ids = []
+    all_payloads = []
     offset = None
     while True:
         results, offset = client.scroll(
@@ -105,6 +116,8 @@ def _build_index(cache_key: str, principal=None) -> dict:
             text = payload.get("text", "")
             if text:
                 all_texts.append(text)
+                all_ids.append(rec.id)
+                all_payloads.append(payload)
         if offset is None or not results:
             break
 
@@ -113,6 +126,8 @@ def _build_index(cache_key: str, principal=None) -> dict:
         cache["index"] = BM25Okapi(tokenized)
         cache["docs"] = all_texts
         cache["tokenized"] = tokenized
+        cache["ids"] = all_ids
+        cache["payloads"] = all_payloads
     cache["init_done"].set()
     print(
         f"[BM25] 范围 {cache_key} 索引完成：{len(all_texts)} 块，"
@@ -169,33 +184,57 @@ def bm25_search(query, top_k=BM25_TOP_K, principal=None):
     if bm25 is None:
         return []
     docs = cache["docs"]
+    ids = cache.get("ids") or []
+    payloads = cache.get("payloads") or []
     tokens = _tokenize(query)
     scores = bm25.get_scores(tokens)
     top_indices = np.argsort(scores)[::-1][:top_k]
-    return [
-        {"id": str(i), "score": float(scores[i]), "text": docs[i]}
-        for i in top_indices if i < len(docs)
-    ]
+    hits = []
+    for i in top_indices:
+        if i >= len(docs):
+            continue
+        payload = payloads[i] if i < len(payloads) else {"source": "unknown", "text": docs[i]}
+        hits.append({
+            # 必须回传真实 point id：融合阶段要靠它和向量结果对齐，
+            # 用「数组下标字符串」永远对不上，关键词那一路等于白算。
+            "id": ids[i] if i < len(ids) else str(i),
+            "score": float(scores[i]),
+            "text": docs[i],
+            "payload": payload,
+        })
+    return hits
 
 
 # ============ RRF 融合 ============
 def rrf_fusion(dense_hits, sparse_hits, k=RRF_K):
-    """倒数排名融合"""
+    """倒数排名融合：每个通道按名次贡献 1/(k + rank + 1)，同一文档累加。
+
+    旧实现只对 dense 列表遍历两次、用 sparse 的分数去乘 dense 的 id，
+    而两边 id 空间完全不同（Qdrant point id vs 数组下标），于是：
+    关键词独有的文档被整条丢弃、两路都命中的文档分数被重复累加。
+    表现是"混合检索"其实只有向量检索，且排序被污染——都不报错。
+    """
     scores = {}
-    for i, hit in enumerate(dense_hits):
-        doc_id = hit.id
-        scores[doc_id] = scores.get(doc_id, 0) + 1 / (k + i + 1)
+    merged = {}
 
-    sparse_dict = {str(s["id"]): s["score"] for s in sparse_hits}
-    for i, hit in enumerate(dense_hits):
-        doc_id = hit.id
-        sparse_score = sparse_dict.get(doc_id, 0)
-        scores[doc_id] = scores.get(doc_id, 0) + sparse_score * 0.1 + 1 / (k + i + 1)
+    for rank, hit in enumerate(dense_hits or []):
+        hit_id = getattr(hit, "id", None) if not isinstance(hit, dict) else hit.get("id")
+        if hit_id is None:
+            continue
+        key = str(hit_id)
+        scores[key] = scores.get(key, 0.0) + 1.0 / (k + rank + 1)
+        merged.setdefault(key, hit)
 
-    sorted_ids = sorted(scores, key=scores.get, reverse=True)
-    doc_map = {h.id: h for h in dense_hits}
-    doc_map.update({str(s["id"]): s for s in sparse_hits})
-    return [doc_map[sid] for sid in sorted_ids if sid in doc_map]
+    for rank, hit in enumerate(sparse_hits or []):
+        hit_id = hit.get("id") if isinstance(hit, dict) else getattr(hit, "id", None)
+        if hit_id is None:
+            continue
+        key = str(hit_id)
+        scores[key] = scores.get(key, 0.0) + 1.0 / (k + rank + 1)
+        merged.setdefault(key, hit)
+
+    sorted_keys = sorted(scores, key=lambda key: scores[key], reverse=True)
+    return [merged[key] for key in sorted_keys]
 
 
 # ============ 混合检索 ============
@@ -340,10 +379,14 @@ def _make_hit(sparse_result: dict):
             self.id = id_val
             self.score = score
             self.payload = payload
+    payload = sparse_result.get("payload") or {
+        "source": "unknown",
+        "text": sparse_result.get("text", ""),
+    }
     return FakeHit(
         id_val=sparse_result["id"],
         score=sparse_result["score"],
-        payload={"source": "unknown", "text": sparse_result["text"]},
+        payload=payload,
     )
 
 
