@@ -162,6 +162,9 @@ class PolicyRule:
 PUBLIC_ENDPOINTS: FrozenSet[Tuple[str, str]] = frozenset(
     {
         ("GET", "/api/health"),
+        # 根路径：PUBLIC_PREFIXES 里写了 ("/") 但 is_public() 会跳过 "p != \"/\""，
+        # 两边矛盾导致裸域名访问永远 403（“端点未登记”）。这里按声明的意图登记。
+        ("GET", "/"),
         ("GET", "/api/version"),
         ("POST", "/api/auth/login"),
         ("POST", "/api/auth/refresh"),

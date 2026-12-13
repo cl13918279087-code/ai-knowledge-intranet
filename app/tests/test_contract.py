@@ -59,6 +59,8 @@ def test_public_endpoints_are_minimal():
         ("POST", "/api/auth/refresh"),
         # 注册：端点可达性由 ALLOW_REGISTER 开关控制，默认关闭
         ("POST", "/api/auth/register"),
+        # 根路径：只做 302 跳到前端，不返回任何数据；未登记会变成裸域名访问 403
+        ("GET", "/"),
     }
     assert set(security_policy.PUBLIC_ENDPOINTS) == allowed_public
 

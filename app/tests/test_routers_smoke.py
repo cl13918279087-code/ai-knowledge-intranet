@@ -268,3 +268,252 @@ def test_status_endpoint_responds(client, monkeypatch):
     body = _assert_ok(client.get("/api/status"))
     assert body["version"]
     assert "services" in body
+
+
+# ---------- 文档管理 ----------
+# 说明：这一组用真实 router + 真实 response_model，但把 Qdrant 与后台向量化换成桩。
+# 上传类用例还额外验证「拒绝路径」，因为拒绝分支一旦写错，表现为"什么都收下"。
+
+
+@pytest.fixture()
+def docs_client(monkeypatch, tmp_path) -> TestClient:
+    """带文档/生成/批量上传路由的客户端，数据目录指向临时目录。"""
+    import config as cfg
+    import routers.batch_upload as batch_router
+    import routers.documents as docs_router
+    import routers.generate as gen_router
+    import security as sec
+    import urllib.request
+    from fastapi import FastAPI
+    from security_policy import Principal
+
+    for name, sub in (("DOCUMENTS_DIR", "documents"), ("UPLOAD_DIR", "uploads"), ("RUNTIME_DIR", "runtime")):
+        target = tmp_path / sub
+        target.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setattr(cfg, name, target, raising=False)
+        for module in (docs_router, batch_router, gen_router):
+            if hasattr(module, name):
+                monkeypatch.setattr(module, name, target, raising=False)
+
+    fake_qdrant = FakeQdrant()
+    import schemas
+
+    monkeypatch.setattr(schemas, "get_qdrant_client", lambda: fake_qdrant, raising=False)
+    monkeypatch.setattr(docs_router, "get_qdrant_client", lambda: fake_qdrant, raising=False)
+
+    # 后台向量化会真的加载模型，必须换成空操作
+    monkeypatch.setattr(docs_router, "_bg_vectorize", lambda *a, **k: None, raising=False)
+    monkeypatch.setattr(docs_router, "_bg_vectorize_batch", lambda *a, **k: None, raising=False)
+    monkeypatch.setattr(batch_router, "_process_job", lambda *a, **k: None, raising=False)
+
+    def _no_network(*args, **kwargs):
+        raise AssertionError("用例不应该发起真实网络请求；请把对应的外部调用替换为桩")
+
+    monkeypatch.setattr(urllib.request, "urlopen", _no_network)
+
+    app = FastAPI()
+    for module in (docs_router, batch_router, gen_router):
+        app.include_router(module.router)
+    app.add_middleware(sec.SecurityMiddleware)
+    monkeypatch.setattr(sec, "_bearer_token", lambda request: "test-token")
+    monkeypatch.setattr(sec, "_principal_from_token", lambda token: Principal("tester", "admin"))
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def test_docs_list_aggregates_chunks(docs_client, monkeypatch):
+    import routers.documents as docs_router
+    import schemas
+
+    class ScrollClient:
+        def scroll(self, **kwargs):
+            hit = FakePoint()
+            hit.id = "1"
+            return [hit], None
+
+    monkeypatch.setattr(docs_router, "get_qdrant_client", lambda: ScrollClient(), raising=False)
+    body = _assert_ok(docs_client.get("/api/docs"), schemas.DocListResponse)
+    assert body["total"] == 1
+    assert body["docs"][0]["chunk_count"] == 1
+
+
+def test_docs_paginated_list(docs_client, monkeypatch):
+    import routers.documents as docs_router
+
+    class ScrollClient:
+        def scroll(self, **kwargs):
+            hit = FakePoint()
+            hit.id = "1"
+            return [hit], None
+
+    monkeypatch.setattr(docs_router, "get_qdrant_client", lambda: ScrollClient(), raising=False)
+    body = _assert_ok(docs_client.get("/api/documents/list", params={"page": 1, "page_size": 20}))
+    assert body["total"] == 1
+    assert body["total_pages"] >= 1
+
+
+def test_docs_upload_rejects_bad_extension(docs_client):
+    response = docs_client.post(
+        "/api/docs/upload", files={"file": ("安装包.exe", b"MZ...", "application/octet-stream")}
+    )
+    assert response.status_code == 400
+    assert "不支持的文件类型" in response.text
+
+
+def test_docs_upload_rejects_content_extension_mismatch(docs_client):
+    """扩展名可伪造：.pdf 里塞纯文本必须被魔数校验拦下。"""
+    response = docs_client.post(
+        "/api/docs/upload", files={"file": ("假文档.pdf", b"just plain text", "application/pdf")}
+    )
+    assert response.status_code == 400
+    assert "与扩展名" in response.text
+
+
+def test_docs_upload_accepts_text_and_is_idempotent(docs_client):
+    files = {"file": ("说明.txt", b"hello world", "text/plain")}
+    first = _assert_ok(docs_client.post("/api/docs/upload", files=files))
+    second = _assert_ok(docs_client.post("/api/docs/upload", files=files))
+    assert first["doc_id"] == second["doc_id"], "同内容重复上传应命中幂等分支"
+    assert first["status"] in {"processing", "success"}
+
+
+def test_docs_upload_too_large_returns_413(docs_client, monkeypatch):
+    import routers.documents as docs_router
+
+    # 注意先把原函数抓出来，再替换：若在包装里回指模块属性会变成无限递归
+    original = docs_router._read_upload_bounded
+
+    async def _tiny(file, limit=1):
+        return await original(file, 8)
+
+    monkeypatch.setattr(docs_router, "_read_upload_bounded", _tiny, raising=False)
+    response = docs_client.post(
+        "/api/docs/upload", files={"file": ("大文件.txt", b"0123456789abcdef", "text/plain")}
+    )
+    assert response.status_code == 413, response.text
+
+
+def test_docs_upload_status_unknown_returns_404(docs_client):
+    assert docs_client.get("/api/docs/upload/status/does-not-exist").status_code == 404
+
+
+def test_docs_download_rejects_traversal(docs_client):
+    # 403 来自安全中间件的路径校验，400 来自路由内的显式拒绝：两者都算拦下
+    assert docs_client.get("/api/docs/../etc/passwd/download").status_code in {400, 403, 404}
+    assert docs_client.get("/api/docs/a.bin/download").status_code == 400
+
+
+# ---------- 生成任务 ----------
+
+
+def test_generate_voices(docs_client, monkeypatch):
+    import routers.generate as gen_router
+
+    class FakeRenderer:
+        @staticmethod
+        def list_voices(lang="zh-CN"):
+            return [{"short_name": "zh-CN-XiaoxiaoNeural", "locale": lang}]
+
+    monkeypatch.setattr(gen_router, "TTSRenderer", FakeRenderer, raising=False)
+    body = _assert_ok(docs_client.get("/api/generate/voices"))
+    assert body["voices"][0]["short_name"].startswith("zh-CN")
+
+
+def test_generate_task_unknown_returns_404(docs_client):
+    assert docs_client.get("/api/generate/task/nope").status_code == 404
+
+
+def test_generate_ppt_returns_task_id(docs_client, monkeypatch):
+    import routers.generate as gen_router
+
+    monkeypatch.setattr(gen_router, "_run_ppt", lambda *a, **k: None, raising=False)
+    response = docs_client.post("/api/generate/ppt", json={"topic": "测试主题"})
+    assert response.status_code == 200, response.text
+    assert response.json()["task_id"]
+
+
+def test_generate_tts_returns_task_id(docs_client, monkeypatch):
+    import routers.generate as gen_router
+
+    monkeypatch.setattr(gen_router, "_run_tts", lambda *a, **k: None, raising=False)
+    response = docs_client.post("/api/generate/tts", json={"text": "测试文本"})
+    assert response.status_code == 200, response.text
+    assert response.json()["task_id"]
+
+
+# ---------- 批量上传 ----------
+
+
+def test_batch_jobs_empty_list(docs_client):
+    body = _assert_ok(docs_client.get("/api/docs/upload/jobs"))
+    assert "jobs" in body
+
+
+def test_batch_job_detail_unknown_returns_404(docs_client):
+    assert docs_client.get("/api/docs/upload/jobs/nope").status_code == 404
+    assert docs_client.delete("/api/docs/upload/jobs/nope").status_code == 404
+
+
+# ---------- 流式接口与溯源 ----------
+# SSE 端点最容易"结构上就错"：生成器签名、event 名、payload 拼接。这里至少钉住
+# 状态码、媒体类型与事件序列，避免整只接口在真实环境下静默失效。
+
+
+def _fake_stream(tokens=("答", "案")):
+    async def _gen(*args, **kwargs):
+        for tok in tokens:
+            yield {"response": tok, "done": False}
+        yield {"response": "", "done": True}
+
+    return _gen
+
+
+def test_qa_stream_emits_sources_tokens_done(client, monkeypatch):
+    monkeypatch.setattr(search_router, "ollama_generate_stream", _fake_stream(), raising=False)
+    with client.stream("POST", "/api/qa/stream", json={"query": "人工智能"}) as response:
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/event-stream")
+        body = "".join(response.iter_text())
+    assert "event: sources" in body
+    assert "event: token" in body
+    assert "event: done" in body
+
+
+def test_chat_stream_emits_events(client, monkeypatch):
+    monkeypatch.setattr(chat_router, "ollama_generate_stream", _fake_stream(), raising=False)
+    with client.stream("POST", "/api/chat/stream", json={"query": "人工智能"}) as response:
+        assert response.status_code == 200
+        body = "".join(response.iter_text())
+    assert "event:" in body
+
+
+def test_trace_route_returns_schema(client):
+    """回归：本端点曾用 doc_id/excerpt 构造 SourceTrace（字段名不存在），
+    对任何请求都 500。函数级回归在 test_retrieval_normalize.py，这里钉住路由级。
+    """
+    import schemas
+
+    body = _assert_ok(client.post("/api/trace", json={"query": "人工智能"}), schemas.SourceTraceResponse)
+    assert body["total_traces"] == len(body["traces"]) >= 1
+    assert body["traces"][0]["text_excerpt"], "溯源结果必须带原文片段"
+
+
+def test_trace_bm25_mode_returns_schema(client):
+    import schemas
+
+    _assert_ok(client.post("/api/trace", json={"query": "人工智能", "mode": "bm25"}), schemas.SourceTraceResponse)
+
+
+def test_root_is_public_and_redirects(client):
+    """回归：`GET /` 曾永远 403。
+
+    PUBLIC_PREFIXES 里写着 ("GET", "/")，但 `is_public()` 遍历前缀时跳过 p == "/"
+    （避免空前缀放行一切），而 PUBLIC_ENDPOINTS 里又没有登记 "/"，于是裸域名访问
+    得到 403 「ENDPOINT_NOT_MAPPED」，而不是重定向到前端。
+    """
+    from security_policy import is_public, resolve_policy
+
+    assert is_public("GET", "/") is True
+    assert resolve_policy("GET", "/") is None  # 公开端点不走角色规则
+    response = client.get("/", follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["location"].startswith("/app")
