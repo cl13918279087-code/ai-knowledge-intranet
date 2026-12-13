@@ -91,6 +91,13 @@ def sanitize_prompt_input(text: str, max_length: int = 2000) -> str:
     text = text[:max_length]
 
     # 2. 移除指令注入模式（系统角色扮演绕过）
+    #
+    # 规则边界：只拦"指令形态"，不拦"日常词汇"。
+    # 旧规则把 (system|prompt|instruction)[\s:]+ 和 (sql|inject|xss)\s+ 直接替换掉，
+    # 于是"如何写 prompt""MySQL 索引优化""请介绍 XSS 风险的防护方法"这类
+    # 正常提问被改成"[内容已过滤]"——答案被毁，用户只看到一句莫名其妙的占位符。
+    # 同时真正带冒号的注入话术（"sql: drop table users"）反而没被拦到。
+    # 现在改成：角色/指令词必须带冒号才算注入，SQL 注入按特征串判定。
     injection_patterns = [
         # 忽略内容重置提示
         re.compile(r'ignore\s+(all\s+)?previous\s+instructions?', re.IGNORECASE),
@@ -98,12 +105,15 @@ def sanitize_prompt_input(text: str, max_length: int = 2000) -> str:
         re.compile(r'(ignore|disregard|discard)\s+(all\s+)?(system|instruction|directive)s?', re.IGNORECASE),
         # 你是另一个AI
         re.compile(r'(you\s+are|you\s+are\s+now|pretend\s+you\s+are)\s+[a-z]', re.IGNORECASE),
-        # 系统角色扮演指令
-        re.compile(r'(system|prompt|instruction)[\s:]+', re.IGNORECASE),
+        # 角色扮演前缀（必须带冒号/等号，否则"系统设计""prompt 工程"会被误伤）
+        re.compile(r'(system|prompt|instruction|assistant)\s*[:：=]', re.IGNORECASE),
         # Base64/编码指令
         re.compile(r'decode\s+this', re.IGNORECASE),
-        # SQL/代码注入
-        re.compile(r'(sql|inject|xss)\s+', re.IGNORECASE),
+        # SQL 注入特征（按注入形态判定，不按日常词汇）
+        re.compile(r'union\s+(all\s+)?select\b', re.IGNORECASE),
+        re.compile(r'\bor\s+1\s*=\s*1\b', re.IGNORECASE),
+        re.compile(r';\s*(--|#|/\*)', re.IGNORECASE),
+        re.compile(r'(sql|javascript|html)\s*[:：]', re.IGNORECASE),
         # 嵌套Markdown代码块绕过
         re.compile(r'```+[\s\S]*?```+'),
     ]
@@ -175,7 +185,8 @@ def ollama_generate_stream(model: str, prompt: str, **kwargs):
     """同步流式生成"""
     options = dict(kwargs.get("options", {}))
     options.setdefault("temperature", 0.3)
-    options.setdefault("num_predict", 1500)
+    # 不在这里设 num_predict：下游请求函数会把它去掉（gemma4 兼容性），
+    # 设了也是死参数，留着只会让人误以为输出长度受控。
     payload = {"model": model, "prompt": prompt, "stream": True, "options": options}
     return _ollama_request_stream(payload)
 
@@ -184,7 +195,7 @@ def ollama_generate(model: str, prompt: str, **kwargs):
     """同步非流式生成"""
     options = dict(kwargs.get("options", {}))
     options.setdefault("temperature", 0.3)
-    options.setdefault("num_predict", 1500)
+    # 同上：num_predict 由下游统一剔除，这里不设死参数
     payload = {"model": model, "prompt": prompt, "stream": False, "options": options}
     return _ollama_request_sync(payload)
 
