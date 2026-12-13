@@ -3,13 +3,28 @@ AI知识库 API接口测试
 针对 api_server.py 的测试用例
 使用FastAPI TestClient + 正确的 mock patch路径
 
+用 FastAPI TestClient + 正确的 mock patch 路径
+
 注意：api_server.py 中这些依赖通过函数内局部导入，
 因此 patch 路径应为它们的实际来源模块：
   - QdrantClient  → patch("qdrant_client.QdrantClient")
   - SentenceTransformer → patch("sentence_transformers.SentenceTransformer")
   - ollama       → patch("ollama")
+
+【运行条件：需要 torch / sentence-transformers】
+本文件在 CI 上无法执行（`requirements-ci.txt` 故意不含 torch 系重依赖），
+所以 CI 里它会被 skip，不构成任何覆盖。路由层的 CI 覆盖在
+`tests/test_routers_smoke.py`；本文件是本地装了全量依赖后的补充验证。
+
+曾经的真实代价：本文件长期不在 CI 测试列表里、报错也无人看见，而它的 qdrant 桩
+“多给”了一个真实模型里不存在的字段（`vectors_count`），于是一个必然 500 的
+`/api/collection/info` 一直没人发现。桩对象必须比真实对象更严格，不能更宽松。
 """
 import pytest
+
+# 无 torch 环境直接 skip，避免收集阶段 ModuleNotFoundError 把整个会话打红
+pytest.importorskip("sentence_transformers")
+
 import sys
 import os
 from unittest.mock import patch, MagicMock
@@ -72,7 +87,7 @@ def mock_qdrant_success():
     mock_client.query_points.return_value = MagicMock(points=[MockHit()] * 3)
     mock_client.scroll.return_value = ([], None)  # BM25索引加载需要
     mock_client.get_collection.return_value = MagicMock(
-        points_count=100, vectors_count=100, status="green", indexed_vectors_count=100
+        points_count=100, status="green", indexed_vectors_count=100
     )
 
     # patch qdrant_client.QdrantClient（用于 api_server/routers 中局部导入的 QdrantClient）

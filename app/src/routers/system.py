@@ -135,13 +135,19 @@ async def get_modes():
 @router.get("/api/collection/info")
 async def get_collection_info():
     """获取 Collection 元信息"""
+    # 字段说明：qdrant-client 1.12 起弃用 `vectors_count`、1.17 已从模型里移除。
+    # 沿用它会让本端点无条件 500（'CollectionInfo' object has no attribute
+    # 'vectors_count'）。改用 `indexed_vectors_count`（已建索引的向量数），
+    # 并用 getattr 兼容旧版客户端，避免再次因客户端升级而整只接口垮掉。
+    # 这段写注释而不是 docstring：docstring 会原样进 OpenAPI 契约描述，
+    # 契约是给集成方看的，不该承载内部实现史。
     try:
         from schemas import get_qdrant_client
         client = get_qdrant_client()
         info = client.get_collection(COLLECTION_NAME)
         return JSONResponse({
             "name": COLLECTION_NAME,
-            "vectors_count": info.vectors_count,
+            "indexed_vectors_count": getattr(info, "indexed_vectors_count", None),
             "points_count": info.points_count,
             "status": str(info.status),
         })

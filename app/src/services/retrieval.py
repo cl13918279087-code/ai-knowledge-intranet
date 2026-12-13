@@ -213,21 +213,20 @@ from hit_normalizer import normalize_hits  # noqa: E402
 
 def build_sources(results, include_full_text=False, max_chunks_per_doc: int = 1):
     """将检索结果转换为 SearchResponse.SourceDocument 格式（dict list）
-    
-    兼容两类输入：
-    - ScoredPoint 对象（hybrid/semantic_search 返回）
-    - dict（search_docs 中 semantic 路径转换过）
+
+    入口先走 `normalize_hits` 归一再取字段，不自己靠 `hasattr` 猜类型。
+    旧实现按 `hasattr(rec, "payload")` 分支：碰到 `{id, score, payload,
+    vector_score}` 这种已归一化的 dict 时，会把整个外层 dict 当成 payload，
+    于是 `payload.get("source")` 拿不到东西 → 标题统一变“未知”、正文变空串。
+    这种退化不报错、接口仍然 200，但检索结果对用户等于白给。
     """
     doc_map = {}
-    for rec in results:
-        if hasattr(rec, "payload"):
-            payload = rec.payload or {}
-            score = rec.score
-        else:
-            payload = rec or {}
-            score = payload.get("score", 0.0)
+    for item in normalize_hits(results):
+        payload = item["payload"]
+        # vector_score 有值就优先用于展示“向量相似度”；BM25 命中时它为 0
+        score = item["vector_score"] or item["score"]
 
-        source = payload.get("source", "未知")
+        source = payload.get("source") or payload.get("doc_title") or "未知"
         if source not in doc_map:
             doc_map[source] = {
                 "doc_title": source,
@@ -235,7 +234,7 @@ def build_sources(results, include_full_text=False, max_chunks_per_doc: int = 1)
                 "vector_score": score,
                 "chunk_id": payload.get("chunk_id", 0),
             }
-        chunk_text = payload.get("text", "")[:300]
+        chunk_text = str(payload.get("text", ""))[:300]
         if len(doc_map[source]["chunks"]) < max_chunks_per_doc:
             doc_map[source]["chunks"].append(chunk_text)
 
