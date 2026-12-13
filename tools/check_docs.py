@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """跨平台文档校验：链接、编码、BOM、行尾、文件名规范化。
 
-用法：python tools/check_docs.py
+用法：python tools/check_docs.py [--root <目录>]
 退出码：0 通过，1 存在问题。
 仅依赖标准库，可在 Windows / Linux / macOS 上运行。
+
+`--root` 存在的理由：校验器原先只能检查自己所在仓库，想验证"它能发现问题"
+就必须往真实文档树里塞坏文件——所以它一直没测试。指定根目录后，可以拿临时
+目录构造 BOM/CRLF/断链/非 UTF-8 的样本，反证每条规则真的会报错。
 """
 from __future__ import annotations
 
+import argparse
 import pathlib
 import re
 import sys
@@ -20,17 +25,17 @@ errors: list[str] = []
 warnings: list[str] = []
 
 
-def iter_markdown() -> list[pathlib.Path]:
+def iter_markdown(root: pathlib.Path) -> list[pathlib.Path]:
     files = []
-    for p in ROOT.rglob("*.md"):
-        if any(part in SKIP_DIRS for part in p.parts):
+    for p in root.rglob("*.md"):
+        if any(part in SKIP_DIRS for part in p.relative_to(root).parts):
             continue
         files.append(p)
     return sorted(files)
 
 
-def check_file(path: pathlib.Path) -> None:
-    rel = path.relative_to(ROOT).as_posix()
+def check_file(path: pathlib.Path, root: pathlib.Path) -> None:
+    rel = path.relative_to(root).as_posix()
     raw = path.read_bytes()
 
     if raw.startswith(b"\xef\xbb\xbf"):
@@ -62,15 +67,23 @@ def check_file(path: pathlib.Path) -> None:
             errors.append(f"{rel}: 断链 -> {target}")
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     try:
         sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
     except Exception:
         pass
 
-    files = iter_markdown()
+    parser = argparse.ArgumentParser(description="跨平台文档校验")
+    parser.add_argument("--root", default=None, help="待校验目录（默认：本脚本所在仓库根）")
+    args = parser.parse_args(argv)
+    root = pathlib.Path(args.root).resolve() if args.root else ROOT
+    if not root.is_dir():
+        print(f"[ERROR] 目录不存在: {root}")
+        return 1
+
+    files = iter_markdown(root)
     for path in files:
-        check_file(path)
+        check_file(path, root)
 
     print(f"检查文件数: {len(files)}")
     for item in errors:
