@@ -356,7 +356,9 @@ class TTSRenderer:
         """
         if output_path is None:
             os.makedirs(TTS_DIR, exist_ok=True)
-            safe = f"tts_{datetime.now().strftime('%H%M%S')}.mp3"
+            # 秒级时间戳会让同一秒内的两次合写进同一个文件（后一个覆盖前一个），
+             # 用户拿到的第一条音频变成第二条内容。
+            safe = f"tts_{datetime.now().strftime('%H%M%S_%f')}.mp3"
             output_path = os.path.join(TTS_DIR, safe)
 
         # 清洗文本
@@ -408,11 +410,15 @@ class TTSRenderer:
         """
         if output_path is None:
             os.makedirs(TTS_DIR, exist_ok=True)
-            output_path = f"{TTS_DIR}/podcast_{datetime.now().strftime('%H%M%S')}.mp3"
+            output_path = f"{TTS_DIR}/podcast_{datetime.now().strftime('%H%M%S_%f')}.mp3"
 
-        for line in script:
-            if "text" in line:
-                line["text"] = clean_text_for_speech(line["text"])
+        # 不许原地改调用方传进来的 script：`synthesize_dialogue_to_bytes` 之后
+        # 调用方再拿 script 去生成字幕/日志，看到的是被清洗过的文本，
+        # 而且第二次调用会二次清洗（把残留符号再削一遍）。
+        script = [
+            {**line, "text": clean_text_for_speech(line["text"])} if "text" in line else dict(line)
+            for line in script
+        ]
 
         EDGE_MAP = {
             HOST_VOICE:  "zh-CN-XiaoxiaoNeural",
@@ -428,106 +434,103 @@ class TTSRenderer:
         right_voice = EDGE_MAP.get(GUEST_VOICE, "zh-CN-YunxiNeural")
         PYTHON_BIN = os.environ.get("AIKB_PYTHON", sys.executable)
 
+        # 中间文件放在本次调用私有的临时目录里。
+        # 旧实现用 TTS_DIR 下的固定名（tts_s_0.mp3 / tts_w_0.wav / tts_concat.txt），
+        # 两个用户同时点"生成播客"就会互相覆盖对方的片段：
+        # 拼出来的音频里前半段是 A 的内容、后半段是 B 的，而且两边都"成功"。
+        os.makedirs(TTS_DIR, exist_ok=True)
+        work_dir = tempfile.mkdtemp(prefix="podcast_", dir=TTS_DIR)
+
         def mk_voice(text, voice, out_path):
             code = f"import asyncio,edge_tts; asyncio.run(edge_tts.Communicate({repr(text)},{repr(voice)}).save({repr(out_path)}))"
             r = subprocess.run([PYTHON_BIN, "-c", code], capture_output=True, timeout=30)  # noqa: F841
             return os.path.exists(out_path)
 
-        # Generate each segment as mono MP3
-        segs = []
-        for i, line in enumerate(script):
-            role = line.get("role", "host")
-            text = line.get("text", "").strip()
-            if not text:
-                continue
-            voice = left_voice if role == "host" else right_voice
-            mp3   = f"{TTS_DIR}/tts_s_{i}.mp3"
-            ok    = mk_voice(text, voice, mp3)
-            if not ok and HAVE_SAY and HAVE_FFMPEG:
-                aiff = f"{TTS_DIR}/tts_s_{i}.aiff"
-                rv   = HOST_VOICE if role == "host" else GUEST_VOICE
-                subprocess.run(["say", "-v", rv, "-o", aiff, "--", text],  # env-scan-allow: 同上，已由 HAVE_SAY 守卫
-                               capture_output=True, timeout=60)
-                if os.path.exists(aiff):
-                    subprocess.run(["ffmpeg", "-y", "-i", aiff,
-                                   "-codec:a", "libmp3lame", "-b:a", "128k", mp3],
-                                   capture_output=True, timeout=30)
-                    os.remove(aiff)
-            if os.path.exists(mp3):
-                segs.append((i, role, mp3))
+        try:
+            # Generate each segment as mono MP3
+            segs = []
+            for i, line in enumerate(script):
+                role = line.get("role", "host")
+                text = line.get("text", "").strip()
+                if not text:
+                    continue
+                voice = left_voice if role == "host" else right_voice
+                mp3   = os.path.join(work_dir, f"seg_{i}.mp3")
+                ok    = mk_voice(text, voice, mp3)
+                if not ok and HAVE_SAY and HAVE_FFMPEG:
+                    aiff = os.path.join(work_dir, f"seg_{i}.aiff")
+                    rv   = HOST_VOICE if role == "host" else GUEST_VOICE
+                    subprocess.run(["say", "-v", rv, "-o", aiff, "--", text],  # env-scan-allow: 同上，已由 HAVE_SAY 守卫
+                                   capture_output=True, timeout=60)
+                    if os.path.exists(aiff):
+                        subprocess.run(["ffmpeg", "-y", "-i", aiff,
+                                       "-codec:a", "libmp3lame", "-b:a", "128k", mp3],
+                                       capture_output=True, timeout=30)
+                        os.remove(aiff)
+                if os.path.exists(mp3):
+                    segs.append((i, role, mp3))
 
-        if not segs:
-            raise RuntimeError("所有语音片段均合成失败，未生成音频")
+            if not segs:
+                raise RuntimeError("所有语音片段均合成失败，未生成音频")
 
-        # Convert each mono MP3 → stereo WAV (48kHz), with volume + stereo pan
-        # host→left only, guest→right only (zero the opposite channel)
-        stereo_wavs = []
-        for i, role, mp3 in sorted(segs):
-            wav = f"{TTS_DIR}/tts_w_{i}.wav"
-            # mono input → stereo output
-            # host: pan left, guest: pan right
-            is_host = role == "host"
-            filter_str = _stereo_pan_filter(is_host)
-            r = subprocess.run([  # noqa: F841
-                "ffmpeg", "-y", "-i", mp3,
-                "-af", filter_str,
-                "-ar", "48000", "-ac", "2", wav
-            ], capture_output=True, timeout=30)
-            if os.path.exists(wav):
-                stereo_wavs.append((role, wav))
+            # Convert each mono MP3 → stereo WAV (48kHz), with volume + stereo pan
+            # host→left only, guest→right only (zero the opposite channel)
+            stereo_wavs = []
+            for i, role, mp3 in sorted(segs):
+                wav = os.path.join(work_dir, f"stereo_{i}.wav")
+                # mono input → stereo output
+                # host: pan left, guest: pan right
+                is_host = role == "host"
+                filter_str = _stereo_pan_filter(is_host)
+                r = subprocess.run([  # noqa: F841
+                    "ffmpeg", "-y", "-i", mp3,
+                    "-af", filter_str,
+                    "-ar", "48000", "-ac", "2", wav
+                ], capture_output=True, timeout=30)
+                if os.path.exists(wav):
+                    stereo_wavs.append((role, wav))
 
-        if not stereo_wavs:
-            raise RuntimeError("语音片段转双声道失败，未生成音频")
+            if not stereo_wavs:
+                raise RuntimeError("语音片段转双声道失败，未生成音频")
 
-        # Concatenate all stereo WAVs
-        concat_list = f"{TTS_DIR}/tts_concat.txt"
-        with open(concat_list, "w", encoding="utf-8") as f:
-            for _, wav in stereo_wavs:
-                f.write(f"file '{wav}'\n")
+            # Concatenate all stereo WAVs
+            concat_list = os.path.join(work_dir, "concat.txt")
+            with open(concat_list, "w", encoding="utf-8") as f:
+                for _, wav in stereo_wavs:
+                    f.write(f"file '{wav}'\n")
 
-        concat_wav = f"{TTS_DIR}/tts_concat.wav"
-        subprocess.run([
-            "ffmpeg", "-y", "-f", "concat", "-safe", "0",
-            "-i", concat_list,
-            "-ar", "48000", "-ac", "2", concat_wav
-        ], capture_output=True, timeout=60)
-
-        # Normalize loudness and encode as MP3
-        if os.path.exists(concat_wav):
+            concat_wav = os.path.join(work_dir, "concat.wav")
             subprocess.run([
-                "ffmpeg", "-y", "-i", concat_wav,
-                "-af", "loudnorm=I=-16:LRA=11:TP=-1.5",
-                "-codec:a", "libmp3lame", "-b:a", "128k",
-                output_path
+                "ffmpeg", "-y", "-f", "concat", "-safe", "0",
+                "-i", concat_list,
+                "-ar", "48000", "-ac", "2", concat_wav
             ], capture_output=True, timeout=60)
-            os.remove(concat_wav)
 
-        # Cleanup temp files
-        for _, _, mp3 in segs:
-            for p in [mp3]:
-                if os.path.exists(p):
-                    os.remove(p)
-        for _, wav in stereo_wavs:
-            if os.path.exists(wav):
-                os.remove(wav)
-        if os.path.exists(concat_list):
-            os.remove(concat_list)
+            # Normalize loudness and encode as MP3
+            if os.path.exists(concat_wav):
+                subprocess.run([
+                    "ffmpeg", "-y", "-i", concat_wav,
+                    "-af", "loudnorm=I=-16:LRA=11:TP=-1.5",
+                    "-codec:a", "libmp3lame", "-b:a", "128k",
+                    output_path
+                ], capture_output=True, timeout=60)
+                os.remove(concat_wav)
 
-        if not os.path.exists(output_path):
-            raise RuntimeError("音频编码失败，未生成文件")
+            if not os.path.exists(output_path):
+                raise RuntimeError("音频编码失败，未生成文件")
 
-        if srt_output_path:
-            _, srt_content = script_to_srt(script)
-            with open(srt_output_path, 'w', encoding='utf-8') as f:
-                f.write(srt_content)
+            if srt_output_path:
+                _, srt_content = script_to_srt(script)
+                with open(srt_output_path, 'w', encoding='utf-8') as f:
+                    f.write(srt_content)
 
-        return output_path
+            return output_path
+        finally:
+            shutil.rmtree(work_dir, ignore_errors=True)
 
     def synthesize_dialogue_to_bytes(self, script: List[Dict]) -> bytes:
-        """双人对话脚本 → MP3 字节流"""
-        for line in script:
-            if "text" in line:
-                line["text"] = clean_text_for_speech(line["text"])
+        """双人对话脚本 → MP3 字节流（不修改入参）"""
+        # 清洗交给 synthesize_dialogue 内部处理，这里不要动调用方的 list。
 
         with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as f:
             tmp_path = f.name
@@ -830,17 +833,22 @@ class TTSRenderer:
     @staticmethod
     def list_voices(lang: str = "zh-CN") -> List[Dict]:
         """列出支持的所有本地音色"""
+        # 旧实现把同一个条件写了两遍（`lang == "zh-CN" or lang == "zh-CN"`），
+        # 于是 `list_voices("en-US")` 恒返回空列表——尽管 VOICES 里明明有英文音色，
+        # 前端切到英文就只剩一个空下拉框。这里按 locale 前缀过滤。
+        prefix = (lang or "zh-CN").split("-")[0]
+        female = {"Meijia", "Sandy", "Tingting"}
         all_voices = []
         for edge_name, macos_name in TTSRenderer.VOICES.items():
-            if lang == "zh-CN" or lang == "zh-CN":
-                if "zh-CN" in edge_name or any(zh in macos_name.lower() for zh in ["mei", "yu", "wang", "ting", "zhi", "sandy"]):
-                    all_voices.append({
-                        "name": edge_name,
-                        "short_name": edge_name,
-                        "gender": "Female" if macos_name in ["Meijia", "Sandy", "Tingting"] else "Male",
-                        "locale": "zh-CN",
-                        "local": True
-                    })
+            if not edge_name.startswith(prefix + "-"):
+                continue
+            all_voices.append({
+                "name": edge_name,
+                "short_name": edge_name,
+                "gender": "Female" if macos_name in female else "Male",
+                "locale": edge_name.rsplit("-", 1)[0],
+                "local": True,
+            })
         return all_voices
 
 
@@ -854,7 +862,7 @@ def generate_tts(text: str = None, script: List[Dict] = None,
     """
     os.makedirs(output_dir, exist_ok=True)
     renderer = TTSRenderer(voice=voice)
-    ts = datetime.now().strftime('%H%M%S')
+    ts = datetime.now().strftime('%H%M%S_%f')
 
     if mode == "dialogue" and script:
         mp3_name = f"podcast_{ts}.mp3"
