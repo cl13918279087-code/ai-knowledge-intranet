@@ -43,8 +43,8 @@ files = [
     "src/middleware.py",
     "src/model_cache.py",
     "src/paths.py",
-    "src/permissions.py",
-    "src/rag_retriever.py",
+    
+    
     "src/schemas.py",
     "src/security.py",
     "src/security_policy.py",
