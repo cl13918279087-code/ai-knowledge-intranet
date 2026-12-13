@@ -517,3 +517,272 @@ def test_root_is_public_and_redirects(client):
     response = client.get("/", follow_redirects=False)
     assert response.status_code == 302
     assert response.headers["location"].startswith("/app")
+
+
+# ---------- 批量上传状态机 ----------
+# 这里直接调后台处理函数而不是走 HTTP，因为要断言的正是"后台线程写完状态之后
+# job 的最终状态"。走 HTTP 只能看到 pending。
+
+
+def _job_for(names_contents):
+    from schemas import FileStatus, UploadJob
+
+    return UploadJob(
+        job_id="job-1",
+        total_files=len(names_contents),
+        status="pending",
+        files=[FileStatus(filename=n, file_size=len(c)) for n, c in names_contents],
+        created_at=0.0,
+        updated_at=0.0,
+    )
+
+
+def test_batch_marks_failed_when_vectorize_fails(docs_client, monkeypatch):
+    """回归：向量化失败曾被标成 success。
+
+    `_bg_vectorize_batch` 自己 try/except 吞掉异常并写 `_upload_status`，
+    `_process_single_file` 以前无条件写 success —— 磁盘上有文件、检索里没有，
+    而前端显示上传成功。现在必须回读状态。
+    """
+    import routers.batch_upload as batch_router
+    import routers.documents as docs_router
+
+    def _failing_batch(dest_doc, filename, doc_id=None):
+        with docs_router._upload_status_lock:
+            docs_router._upload_status[doc_id or filename] = {
+                "status": "failed",
+                "chunks": 0,
+                "error": "模型未加载",
+            }
+
+    monkeypatch.setattr(docs_router, "_bg_vectorize_batch", _failing_batch, raising=False)
+
+    job = _job_for([("说明.txt", b"hello")])
+    batch_router._process_batch(job, [("说明.txt", b"hello")])
+
+    assert job.files[0].upload_status == "failed"
+    assert job.files[0].vectorize_status == "failed"
+    assert "模型未加载" in (job.files[0].error_message or "")
+    assert job.status == "partial_fail"
+
+
+def test_batch_marks_success_when_vectorize_succeeds(docs_client, monkeypatch):
+    import routers.batch_upload as batch_router
+    import routers.documents as docs_router
+
+    def _ok_batch(dest_doc, filename, doc_id=None):
+        with docs_router._upload_status_lock:
+            docs_router._upload_status[doc_id or filename] = {
+                "status": "success",
+                "chunks": 3,
+                "error": "",
+            }
+
+    monkeypatch.setattr(docs_router, "_bg_vectorize_batch", _ok_batch, raising=False)
+
+    job = _job_for([("说明.txt", b"hello")])
+    batch_router._process_batch(job, [("说明.txt", b"hello")])
+
+    assert job.files[0].upload_status == "success"
+    assert job.status == "completed"
+
+
+def test_batch_doc_id_is_content_derived_and_matches_single_upload(docs_client, monkeypatch):
+    """批量与单文件必须用同一个 doc_id 约定，否则同文件两条路径各记一份状态。"""
+    import routers.batch_upload as batch_router
+    import routers.documents as docs_router
+
+    monkeypatch.setattr(docs_router, "_bg_vectorize_batch", lambda *a, **k: None, raising=False)
+
+    job = _job_for([("说明.txt", b"hello world")])
+    batch_router._process_batch(job, [("说明.txt", b"hello world")])
+
+    expected = f"{__import__('hashlib').sha256(b'hello world').hexdigest()[:32]}.txt"
+    assert job.files[0].doc_id == expected
+    # 单文件上传同一内容应命中同一条状态（幂等）
+    assert docs_router._upload_status.get(expected) is not None
+
+
+def test_batch_skips_remaining_files_after_cancel(docs_client):
+    import routers.batch_upload as batch_router
+
+    job = _job_for([("a.txt", b"1"), ("b.txt", b"2"), ("c.txt", b"3")])
+    job.status = "cancelled"
+    batch_router._process_batch(job, [("a.txt", b"1"), ("b.txt", b"2"), ("c.txt", b"3")])
+
+    assert all(f.upload_status == "skipped" for f in job.files)
+    assert job.status == "cancelled"
+
+
+def test_batch_upload_rejects_too_many_files(docs_client, monkeypatch):
+    import routers.batch_upload as batch_router
+
+    monkeypatch.setattr(batch_router, "MAX_FILES_PER_BATCH", 1, raising=False)
+    response = docs_client.post(
+        "/api/docs/upload/batch",
+        files=[("files", ("a.txt", b"1", "text/plain")), ("files", ("b.txt", b"2", "text/plain"))],
+    )
+    assert response.status_code == 400
+    assert "最多上传" in response.text
+
+
+def test_batch_upload_reports_rejected_files(docs_client, monkeypatch):
+    import routers.batch_upload as batch_router
+
+    monkeypatch.setattr(batch_router, "_process_batch", lambda *a, **k: None, raising=False)
+    response = docs_client.post(
+        "/api/docs/upload/batch",
+        files=[
+            ("files", ("说明.txt", b"hello", "text/plain")),
+            ("files", ("坏文件.exe", b"MZ", "application/octet-stream")),
+        ],
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["total_files"] == 1
+    assert any("exe" in name for name in body["rejected_files"])
+
+
+def test_batch_upload_all_rejected_returns_400(docs_client):
+    response = docs_client.post(
+        "/api/docs/upload/batch", files=[("files", ("a.exe", b"MZ", "application/octet-stream"))]
+    )
+    assert response.status_code == 400
+    assert "没有可上传的文件" in response.text
+
+
+def test_batch_job_cancel_completed_returns_400(docs_client):
+    import routers.batch_upload as batch_router
+
+    job = _job_for([("a.txt", b"1")])
+    job.status = "completed"
+    batch_router._jobs[job.job_id] = job
+    try:
+        assert docs_client.delete(f"/api/docs/upload/jobs/{job.job_id}").status_code == 400
+    finally:
+        batch_router._jobs.pop(job.job_id, None)
+
+
+def test_batch_job_cancel_and_detail(docs_client):
+    import routers.batch_upload as batch_router
+    import schemas
+
+    job = _job_for([("a.txt", b"1")])
+    batch_router._jobs[job.job_id] = job
+    try:
+        body = _assert_ok(docs_client.delete(f"/api/docs/upload/jobs/{job.job_id}"))
+        assert body["status"] == "cancelled"
+        detail = _assert_ok(
+            docs_client.get(f"/api/docs/upload/jobs/{job.job_id}"), schemas.JobDetailResponse
+        )
+        assert detail["job_id"] == job.job_id
+    finally:
+        batch_router._jobs.pop(job.job_id, None)
+
+
+# ---------- 生成任务状态机 ----------
+# 后台任务最怕"永远 running"：用户轮询到死也拿不到结论。每个分支都必须落到
+# ok 或 error，并且 error 要能说清原因。
+
+
+def _task_state(task_id):
+    # task_* 由 schemas 统一导出，不单独 import 子模块
+    from schemas import task_get
+
+    return task_get(task_id)
+
+
+def test_run_ppt_without_input_sets_error(docs_client):
+    import routers.generate as gen_router
+    from schemas import PPTGenerateRequest
+
+    task_id = "t-ppt-empty"
+    gen_router.task_put(task_id, "ppt")
+    gen_router._run_ppt(task_id, PPTGenerateRequest(topic="空任务"))
+
+    state = _task_state(task_id)
+    assert state["status"] == "error"
+    assert "query 或 llm_text" in state["message"]
+
+
+def test_run_ppt_records_generator_failure(docs_client, monkeypatch):
+    import routers.generate as gen_router
+    import content_gen.ppt_generator as ppt_mod
+    from schemas import PPTGenerateRequest
+
+    def _boom(**kwargs):
+        raise RuntimeError("磁盘写入失败")
+
+    monkeypatch.setattr(ppt_mod, "generate_pptx", _boom, raising=False)
+
+    task_id = "t-ppt-fail"
+    gen_router.task_put(task_id, "ppt")
+    gen_router._run_ppt(task_id, PPTGenerateRequest(topic="主题", llm_text="要点"))
+
+    state = _task_state(task_id)
+    assert state["status"] == "error"
+    assert "磁盘写入失败" in state["message"]
+
+
+def test_run_ppt_success_sets_ok_with_filename(docs_client, monkeypatch):
+    import routers.generate as gen_router
+    import content_gen.ppt_generator as ppt_mod
+    from schemas import PPTGenerateRequest
+
+    monkeypatch.setattr(ppt_mod, "generate_pptx", lambda **kw: "/tmp/out/演示.pptx", raising=False)
+
+    task_id = "t-ppt-ok"
+    gen_router.task_put(task_id, "ppt")
+    gen_router._run_ppt(task_id, PPTGenerateRequest(topic="主题", llm_text="要点"))
+
+    state = _task_state(task_id)
+    assert state["status"] == "ok"
+    assert state["result"]["filename"] == "演示.pptx"
+
+
+def test_run_tts_without_text_sets_error(docs_client):
+    import routers.generate as gen_router
+    from schemas import TTSGenerateRequest
+
+    task_id = "t-tts-empty"
+    gen_router.task_put(task_id, "tts")
+    gen_router._run_tts(task_id, TTSGenerateRequest())
+
+    state = _task_state(task_id)
+    assert state["status"] == "error"
+    assert "text 或 query" in state["message"]
+
+
+def test_run_tts_records_renderer_failure(docs_client, monkeypatch):
+    import routers.generate as gen_router
+    import content_gen.tts_generator as tts_mod
+    from schemas import TTSGenerateRequest
+
+    class _BrokenRenderer:
+        def __init__(self, voice=None):
+            pass
+
+        def synthesize(self, *args, **kwargs):
+            raise RuntimeError("音色不可用")
+
+    monkeypatch.setattr(tts_mod, "TTSRenderer", _BrokenRenderer, raising=False)
+
+    task_id = "t-tts-fail"
+    gen_router.task_put(task_id, "tts")
+    gen_router._run_tts(task_id, TTSGenerateRequest(text="你好"))
+
+    state = _task_state(task_id)
+    assert state["status"] == "error"
+    assert "音色不可用" in state["message"]
+
+
+def test_run_infographic_without_input_sets_error(docs_client):
+    import routers.generate as gen_router
+    from schemas import InfographicGenerateRequest
+
+    task_id = "t-info-empty"
+    gen_router.task_put(task_id, "infographic")
+    gen_router._run_infographic(task_id, InfographicGenerateRequest(topic="空任务"))
+
+    state = _task_state(task_id)
+    assert state["status"] == "error"

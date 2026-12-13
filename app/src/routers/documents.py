@@ -309,24 +309,30 @@ def _bg_vectorize(file_path, doc_id, original_name, classification="internal", o
         _save_upload_status()
 
 
-def _bg_vectorize_batch(dest_doc, filename):
-    """batch_upload 专用：写 _upload_status[filename]，避免循环导入 documents。"""
+def _bg_vectorize_batch(dest_doc, filename, doc_id=None):
+    """batch_upload 专用：写 _upload_status[doc_id]，避免循环导入 documents。
+
+    key 必须与单文件上传一致（内容 SHA-256 派生的 doc_id），否则同一文件走两条
+    上传路径会各自记一份状态，重复检测永远不命中。
+    """
     import traceback as _tb
     import threading
+    key = doc_id or filename
     try:
-        print(f"[_bg_vectorize_batch][{threading.current_thread().name}] START filename={filename} file={dest_doc}")
+        print(f"[_bg_vectorize_batch][{threading.current_thread().name}] START key={key} file={dest_doc}")
         with _upload_status_lock:
-            _upload_status[filename] = {"status": "processing", "chunks": 0, "error": ""}
-        print(f"[_bg_vectorize_batch][{threading.current_thread().name}] calling vectorize_document for {filename}")
-        result = vectorize_document(dest_doc)
-        print(f"[_bg_vectorize_batch][{threading.current_thread().name}] SUCCESS filename={filename} chunks={result.get('chunks', 0)}")
+            _upload_status[key] = {"status": "processing", "chunks": 0, "error": ""}
+        print(f"[_bg_vectorize_batch][{threading.current_thread().name}] calling vectorize_document for {key}")
+        # original_name 不传会让标题变成盘上的文件名（哈希 id），所以必须显式给原名
+        result = vectorize_document(dest_doc, original_name=filename)
+        print(f"[_bg_vectorize_batch][{threading.current_thread().name}] SUCCESS key={key} chunks={result.get('chunks', 0)}")
         with _upload_status_lock:
-            _upload_status[filename] = {"status": "success", "chunks": result.get("chunks", 0), "error": ""}
+            _upload_status[key] = {"status": "success", "chunks": result.get("chunks", 0), "error": ""}
     except Exception as e:
-        print(f"[_bg_vectorize_batch][{threading.current_thread().name}] EXCEPTION filename={filename}: {e}")
+        print(f"[_bg_vectorize_batch][{threading.current_thread().name}] EXCEPTION key={key}: {e}")
         _tb.print_exc()
         with _upload_status_lock:
-            _upload_status[filename] = {"status": "failed", "chunks": 0, "error": str(e)}
+            _upload_status[key] = {"status": "failed", "chunks": 0, "error": str(e)}
     finally:
         _save_upload_status()
 

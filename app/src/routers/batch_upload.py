@@ -5,6 +5,7 @@ GET  /api/docs/upload/jobs        任务列表
 GET  /api/docs/upload/jobs/{id}   任务详情
 DELETE /api/docs/upload/jobs/{id} 取消任务
 """
+import hashlib
 import uuid, time as _time, os, shutil, sys, traceback
 from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, UploadFile, File, HTTPException
@@ -39,6 +40,16 @@ def _validate_ext(filename: str) -> bool:
     return ext in ALLOWED_EXTS
 
 
+def _doc_id_for(filename: str, content: bytes) -> str:
+    """与单文件上传同一套约定：内容 SHA-256 截 32 位 + 扩展名。
+
+    不能用文件名做 key：同名不同内容会互相覆盖状态，同内容不同名又会被当成两个
+    文档重复向量化。也不能用内置 hash()，它按进程加盐，重启后 id 全变。
+    """
+    ext = os.path.splitext(filename or "")[1].lower()
+    return f"{hashlib.sha256(content).hexdigest()[:32]}{ext}"
+
+
 def _process_single_file(
     job: UploadJob,
     file_idx: int,
@@ -51,21 +62,22 @@ def _process_single_file(
     """
 
     file_status = job.files[file_idx]
+    doc_id = _doc_id_for(filename, content)
 
     import threading as _threading
-    print(f"[_process_single_file][{_threading.current_thread().name}] START idx={file_idx} filename={filename}")
+    print(f"[_process_single_file][{_threading.current_thread().name}] START idx={file_idx} filename={filename} doc_id={doc_id}")
 
     # ── 幂等检查：已在向量化中或已完成，跳过 ────────────────────
     from routers.documents import _upload_status, _upload_status_lock
     with _upload_status_lock:
-        existing = _upload_status.get(filename)
+        existing = _upload_status.get(doc_id)
     if existing and existing.get("status") in ("processing", "success"):
-        print(f"[_process_single_file][{_threading.current_thread().name}] SKIP (idempotent) filename={filename} status={existing.get('status')}")
+        print(f"[_process_single_file][{_threading.current_thread().name}] SKIP (idempotent) doc_id={doc_id} status={existing.get('status')}")
         # get() 的静态类型是 Any | None，这里落到的字段是 str，需要兜一层
         _status = str(existing.get("status"))
         file_status.upload_status = _status
         file_status.vectorize_status = _status
-        file_status.doc_id = filename
+        file_status.doc_id = doc_id
         return
 
     try:
@@ -78,26 +90,40 @@ def _process_single_file(
         file_status.file_size = len(content)
         print(f"[_process_single_file][{_threading.current_thread().name}] wrote file idx={file_idx} size={len(content)}")
 
-        # ── 2. 复制到 DOCUMENTS_DIR（保留原始相对路径）────────
-        dest_doc = DOCUMENTS_DIR / filename
+        # ── 2. 复制到 DOCUMENTS_DIR（用 doc_id 作文件名，与单文件上传一致）──
+        dest_doc = DOCUMENTS_DIR / doc_id
         dest_doc.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(dest, dest_doc)
-        print(f"[_process_single_file][{_threading.current_thread().name}] copied to DOCUMENTS_DIR idx={file_idx}")
+        print(f"[_process_single_file][{_threading.current_thread().name}] copied to DOCUMENTS_DIR idx={file_idx} as {doc_id}")
 
         # ── 3. 向量化（通过 BackgroundTasks 异步执行）─────────
         file_status.upload_status = "processing"
         # 同步写入 _upload_status，让前端轮询能查到
-        from routers.documents import _upload_status, _upload_status_lock
         with _upload_status_lock:
-            _upload_status[filename] = {"status": "processing", "chunks": 0, "error": ""}
-        print(f"[_process_single_file][{_threading.current_thread().name}] calling _bg_vectorize_batch for {filename}")
+            _upload_status[doc_id] = {"status": "processing", "chunks": 0, "error": ""}
+        print(f"[_process_single_file][{_threading.current_thread().name}] calling _bg_vectorize_batch for {doc_id}")
         # 在同一线程同步调用（BackgroundTasks 已在 _process_batch 的线程中运行）
         from routers.documents import _bg_vectorize_batch
-        _bg_vectorize_batch(dest_doc, filename)
-        print(f"[_process_single_file][{_threading.current_thread().name}] _bg_vectorize_batch done for {filename}")
-        file_status.upload_status = "success"
-        file_status.vectorize_status = "success"
-        file_status.doc_id = filename
+        _bg_vectorize_batch(dest_doc, filename, doc_id=doc_id)
+        print(f"[_process_single_file][{_threading.current_thread().name}] _bg_vectorize_batch done for {doc_id}")
+
+        # _bg_vectorize_batch 自己吃掉异常并把结果写进 _upload_status。这里必须回读，
+        # 否则向量化失败的文件会被标成 success（磁盘上有文件、检索里没有）。
+        with _upload_status_lock:
+            final = dict(_upload_status.get(doc_id) or {})
+        if final.get("status") == "success":
+            file_status.upload_status = "success"
+            file_status.vectorize_status = "success"
+        elif final.get("status") == "failed":
+            file_status.upload_status = "failed"
+            file_status.vectorize_status = "failed"
+            file_status.error_message = str(final.get("error") or "向量化失败")[:200]
+        else:
+            # 没有任何结果就是异常：不能当成成功
+            file_status.upload_status = "failed"
+            file_status.vectorize_status = "failed"
+            file_status.error_message = f"向量化未返回结果（status={final.get('status')!r}）"
+        file_status.doc_id = doc_id
 
     except Exception as e:
         tb = traceback.format_exc()
