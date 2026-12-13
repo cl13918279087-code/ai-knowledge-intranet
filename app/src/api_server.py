@@ -4,10 +4,12 @@ AI知识库 - 语义检索API服务 v0.4.0
 FastAPI + 混合检索 + RAG生成 + 原文溯源
 端口：8080
 """
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 import os
 import sys
+from typing import cast
 
 # 添加项目路径
 sys.path.insert(0, os.path.dirname(__file__))
@@ -195,7 +197,12 @@ app = FastAPI(
 )
 
 # 注册异常处理器
-app.add_exception_handler(APIError, api_error_handler)
+# FastAPI 的类型签名要求处理函数接受 Exception；这里在实际处理时收窄为 APIError。
+async def _api_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    return await api_error_handler(request, cast(APIError, exc))
+
+
+app.add_exception_handler(APIError, _api_error_handler)
 
 # 注册限流中间件（默认启用）
 _rate_limit_enabled = os.environ.get("RATE_LIMIT_ENABLED", "true").lower() == "true"

@@ -44,7 +44,8 @@ def to_qdrant_filter(principal: Optional[Principal] = None) -> Any:
     except Exception:
         return None
 
-    must = []
+    # Filter.must 接受宽类型联合；用 list[Any] 避免被收窄成 list[FieldCondition]。
+    must: list[Any] = []
     for condition in spec.get("must", []):
         values = list(condition.get("match", {}).get("any", []))
         key = condition["key"]

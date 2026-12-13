@@ -87,7 +87,7 @@ async def search_docs(request: SearchRequest):
 
         return SearchResponse(
             answer=None, sources=sources_data, query=request.query,
-            mode=request.mode, metadata=metadata,
+            mode=request.mode or "hybrid", metadata=metadata,
             timestamp=datetime.now().isoformat()
         )
     except Exception as e:
@@ -214,18 +214,20 @@ async def trace_source(request: TraceRequest):
                     excerpt = full_text[max(0, idx-50):idx+150]
                     break
             traces.append(SourceTrace(
-                doc_id=item["id"],
-                doc_title=payload.get("source") or payload.get("doc_title") or "未知文档",
-                excerpt=excerpt,
-                score=item["vector_score"] or item["score"],
-                mode=request.mode,
+                id=str(item["id"]),
+                doc_title=str(payload.get("source") or payload.get("doc_title") or "未知文档"),
+                chunk_id=int(payload.get("chunk_id") or 0),
+                page_num=payload.get("page_num"),
+                doc_path=payload.get("doc_path"),
+                position=payload.get("position") or {},
+                text_excerpt=excerpt,
+                score=float(item["vector_score"] or item["score"]),
             ))
 
         return SourceTraceResponse(
             query=request.query,
             traces=traces,
-            total=len(traces),
-            timestamp=datetime.now().isoformat()
+            total_traces=len(traces),
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"溯源失败: {str(e)}")  # noqa: B904

@@ -10,7 +10,7 @@ import hashlib
 import logging
 import sys
 from pathlib import Path
-from typing import List, Tuple
+from typing import Any, List, Tuple
 
 sys.path.insert(0, str(Path(__file__).parent))
 from config import DOCUMENTS_DIR, COLLECTION_NAME, CHUNK_SIZE, CHUNK_OVERLAP
@@ -34,7 +34,7 @@ def extract_text_from_pdf(path: Path) -> str:
 def extract_text_from_docx(path: Path) -> str:
     """python-docx 提取 Word 文本"""
     from docx import Document
-    doc = Document(path)
+    doc = Document(str(path))
     parts = []
     for para in doc.paragraphs:
         t = para.text.strip()
@@ -102,7 +102,7 @@ def extract_text_from_xlsx(path: Path) -> str:
 def extract_text_from_pptx(path: Path) -> str:
     """python-pptx 提取 PPT 文本"""
     from pptx import Presentation
-    prs = Presentation(path)
+    prs = Presentation(str(path))
     parts = []
     for i, slide in enumerate(prs.slides, 1):
         slide_texts = []
@@ -154,7 +154,7 @@ def extract_text_from_image(path: Path) -> str:
     try:
         from PIL import Image
         import pytesseract
-        img = Image.open(path)
+        img: Any = Image.open(path)
         # RGBA → RGB（tesseract 不支持 RGBA）
         if img.mode == 'RGBA':
             img = img.convert('RGB')
@@ -162,7 +162,7 @@ def extract_text_from_image(path: Path) -> str:
         if w * h > MAX_PIXELS:
             scale = (MAX_PIXELS / (w * h)) ** 0.5
             new_w, new_h = int(w * scale), int(h * scale)
-            img = img.resize((new_w, new_h), Image.LANCZOS)
+            img = img.resize((new_w, new_h), Image.Resampling.LANCZOS)
             logger.info(f"OCR 图片过大({w}×{h})，缩至 {new_w}×{new_h}")
         text = pytesseract.image_to_string(img, lang="chi_sim+eng")
         return text.strip()

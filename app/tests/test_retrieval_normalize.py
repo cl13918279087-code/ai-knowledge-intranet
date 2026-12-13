@@ -70,3 +70,35 @@ def test_vector_score_preferred_for_display():
     """展示用的分数优先取 vector_score，缺失时回落到 score。"""
     hits = normalize_hits([{"id": "s", "score": 0.3, "vector_score": 0.88, "payload": {}}])
     assert (hits[0]["vector_score"] or hits[0]["score"]) == 0.88
+
+
+def test_trace_endpoint_builds_schema_兼容的响应(monkeypatch):
+    """/api/trace 的真实缺陷回归。
+
+    原实现用 doc_id/excerpt/mode 去构造 SourceTrace，而 schema 里根本没有这三个
+    字段——只要走到溯源逻辑就必然抛 TypeError 变成 500。类型检查扩到路由层后
+    才暴露，说明这个分支此前没有任何运行覆盖。
+    """
+    import asyncio
+
+    import routers.search as search_router
+    from schemas import TraceRequest
+
+    monkeypatch.setattr(
+        search_router,
+        "semantic_search",
+        lambda q, k: [FakeScoredPoint("v1", 0.9, {
+            "text": "部署流程分三步执行",
+            "source": "运维手册.pdf",
+            "chunk_id": 3,
+        })],
+    )
+
+    resp = asyncio.run(search_router.trace_source(TraceRequest(query="部署", mode="semantic")))
+
+    assert resp.total_traces == 1
+    assert resp.traces[0].id == "v1"
+    assert resp.traces[0].doc_title == "运维手册.pdf"
+    assert resp.traces[0].chunk_id == 3
+    assert resp.traces[0].text_excerpt.startswith("部署流程")
+    assert resp.traces[0].score == 0.9
