@@ -122,6 +122,16 @@ class InfographicRenderer:
         except TypeError:
             return ImageFont.load_default()
 
+    @staticmethod
+    def _today_label() -> str:
+        """页眉日期标签。
+
+        格式串里不能带中文：Windows 上 strftime 会把格式串按 locale 编码，
+        cp1252 下遇到 "\u77e5" 直接 UnicodeEncodeError，
+        信息图生成在 Windows 上 100% 失败。
+        """
+        return datetime.now().strftime("%Y-%m-%d") + " | AI知识库"
+
     def _create_base(self) -> Image.Image:
         """创建画布"""
         img = Image.new("RGB", (self.w, self.h), self._color("bg"))
@@ -175,7 +185,7 @@ class InfographicRenderer:
         footer_y = int(self.h * 0.93)
 
         self._header_bar(draw, title,
-                         datetime.now().strftime("%Y-%m-%d | AI知识库"))
+                         self._today_label())
 
         n = len(sections) or 1
         card_h = int((footer_y - body_top - (n - 1) * 10) / n)
@@ -224,7 +234,7 @@ class InfographicRenderer:
         footer_y = int(self.h * 0.93)
 
         self._header_bar(draw, title,
-                         datetime.now().strftime("%Y-%m-%d | AI知识库"))
+                         self._today_label())
 
         line_y = int((body_top + footer_y) / 2)
         n = max(len(items), 1)

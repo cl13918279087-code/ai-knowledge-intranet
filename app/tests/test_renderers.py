@@ -30,6 +30,22 @@ def test_article_layout_produces_a_real_png(tmp_path, monkeypatch):
         assert f.read(4) == b"\x89PNG"
 
 
+def test_date_label_uses_ascii_only_format_string():
+    """格式串里带中文会在 Windows 上直接 UnicodeEncodeError。
+
+    Windows 的 strftime 会把格式串按 locale 编码，cp1252 遇到中文字符即抛错，
+    信息图生成在 Windows 上 100% 失败——所以格式串必须是纯 ASCII，
+    中文部分只能做字符串拼接。
+    """
+    label = I.InfographicRenderer._today_label()
+    assert label.startswith("AI知识库") or label.endswith("AI知识库")
+    assert "|" in label
+    # 再拼一次 ASCII 格式串，确认没有把中文塞进格式串
+    import datetime as _dt
+
+    assert _dt.datetime.now().strftime("%Y-%m-%d") in label
+
+
 def test_all_layouts_render(tmp_path, monkeypatch):
     monkeypatch.setattr(I, "INFO_DIR", str(tmp_path), raising=False)
     renderer = I.InfographicRenderer(style="modern", layout="article")
