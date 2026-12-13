@@ -1527,3 +1527,161 @@ def test_run_infographic_rejects_non_json_llm_output(docs_client, monkeypatch):
     state = _task_state(task_id)
     assert state["status"] == "error"
     assert "JSON" in state["message"]
+
+
+# ---------- 系统状态与生成文件下载 ----------
+# 这两个端点是"看起来无害"的典型：状态接口会把后端细节吐给前端，下载接口
+# 按文件名找文件。前者错在把异常当成功、后者错在路径/属主判断写成字符串前缀。
+
+
+@pytest.fixture()
+def files_client(monkeypatch, tmp_path):
+    """带 system 路由的客户端：生成目录、状态目录都指向临时目录，身份可切换。"""
+    import config as cfg
+    import security as sec
+    import urllib.request
+    from fastapi import FastAPI
+    from security_policy import Principal
+
+    roots = {
+        "RUNTIME_DIR": tmp_path / "runtime",
+        "GENERATED_FILES_DIR": tmp_path / "generated",
+        "TTS_OUTPUT_DIR": tmp_path / "tts",
+        "DOCUMENTS_DIR": tmp_path / "documents",
+    }
+    for name, path in roots.items():
+        path.mkdir(parents=True, exist_ok=True)
+        if hasattr(cfg, name):
+            monkeypatch.setattr(cfg, name, path, raising=False)
+        if hasattr(system_router, name):
+            monkeypatch.setattr(system_router, name, path, raising=False)
+    (roots["GENERATED_FILES_DIR"] / "infographics").mkdir(parents=True, exist_ok=True)
+    if hasattr(system_router, "GENERATED_FILES_DIR"):
+        monkeypatch.setattr(
+            system_router, "GENERATED_FILES_DIR", roots["GENERATED_FILES_DIR"], raising=False
+        )
+
+    state = {"principal": Principal("tester", "admin")}
+    monkeypatch.setattr(sec, "_bearer_token", lambda request: "test-token")
+    monkeypatch.setattr(sec, "_principal_from_token", lambda token: state["principal"])
+    monkeypatch.setattr(
+        urllib.request, "urlopen",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("用例不应该发起真实网络请求")),
+    )
+
+    app = FastAPI()
+    app.include_router(system_router.router)
+    app.add_middleware(sec.SecurityMiddleware)
+    client = TestClient(app, raise_server_exceptions=False)
+    client.roots = roots
+    client.principal_state = state
+    return client
+
+
+def test_status_reports_healthy_services(files_client, monkeypatch):
+    import ollama
+    import schemas
+
+    class _Info:
+        points_count = 42
+
+    class _Qdrant:
+        def get_collection(self, name):
+            return _Info()
+
+    monkeypatch.setattr(system_router, "get_qdrant_client", lambda: _Qdrant(), raising=False)
+    monkeypatch.setattr(schemas, "get_qdrant_client", lambda: _Qdrant(), raising=False)
+    # 状态接口在函数体内 `from services.document import list_documents`，
+    # 只改 routers 模块属性拦不住——必须打到来源模块上。
+    import services.document as doc_svc
+
+    monkeypatch.setattr(doc_svc, "list_documents", lambda: [{"id": 1}], raising=False)
+    monkeypatch.setattr(ollama, "list", lambda: {"models": [{"name": "qwen2.5:7b"}]}, raising=False)
+
+    response = files_client.get("/api/status")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["services"]["qdrant"]["status"] == "healthy"
+    assert body["services"]["qdrant"]["points_count"] == 42
+    assert body["services"]["qdrant"]["documents_count"] == 1
+    assert body["services"]["ollama"]["status"] == "healthy"
+    assert "qwen2.5:7b" in body["services"]["ollama"]["loaded_models"]
+    assert body["config"]["collection"]
+    assert body["version"]
+
+
+def test_status_degrades_when_backends_unavailable(files_client, monkeypatch):
+    """后端挂了必须是 error 状态，而不是整个接口 500——否则监控看不到原因。"""
+    import ollama
+    import schemas
+
+    class _Broken:
+        def get_collection(self, name):
+            raise RuntimeError("Qdrant 未启动")
+
+    monkeypatch.setattr(system_router, "get_qdrant_client", lambda: _Broken(), raising=False)
+    monkeypatch.setattr(schemas, "get_qdrant_client", lambda: _Broken(), raising=False)
+    import services.document as doc_svc
+
+    monkeypatch.setattr(doc_svc, "list_documents", lambda: [], raising=False)
+    monkeypatch.setattr(ollama, "list", lambda: (_ for _ in ()).throw(RuntimeError("Ollama 未启动")), raising=False)
+
+    response = files_client.get("/api/status")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["services"]["qdrant"]["status"] == "error"
+    assert "Qdrant 未启动" in body["services"]["qdrant"]["detail"]
+    assert body["services"]["ollama"]["status"] == "error"
+
+
+def test_modes_lists_all_supported_modes(client):
+    body = _assert_ok(client.get("/api/modes"))
+    assert [m["value"] for m in body["search_modes"]] == ["semantic", "bm25", "hybrid"]
+    assert [m["value"] for m in body["chat_modes"]] == ["pure_chat", "knowledge_only", "with_history"]
+
+
+def test_files_preview_rejects_traversal(files_client):
+    assert files_client.get("/api/files/..%2F..%2Fetc%2Fpasswd").status_code == 403
+    assert files_client.get("/api/files/%2Fetc%2Fpasswd").status_code == 403
+
+
+def test_files_preview_missing_is_404(files_client):
+    assert files_client.get("/api/files/nothing.png").status_code == 404
+
+
+def test_files_preview_rejects_other_users_file(files_client):
+    target = files_client.roots["GENERATED_FILES_DIR"] / "someone__secret.png"
+    target.write_bytes(b"\x89PNG\r\n\x1a\n")
+    from security_policy import Principal
+
+    files_client.principal_state["principal"] = Principal("tester", "editor")
+    assert files_client.get("/api/files/someone__secret.png").status_code == 403
+
+
+def test_files_preview_serves_own_file(files_client):
+    target = files_client.roots["GENERATED_FILES_DIR"] / "tester__mine.png"
+    target.write_bytes(b"\x89PNG\r\n\x1a\n")
+    response = files_client.get("/api/files/tester__mine.png")
+    assert response.status_code == 200
+    assert response.content.startswith(b"\x89PNG")
+
+
+def test_download_file_rejects_bad_name_and_missing(files_client):
+    # 纯 `..` 直接判非法名；带分隔符的穿越在 basename 之后退化成普通文件名，
+    # 于是走到"文件不存在"，同样拿不到东西（不需要单独拦，但不能变成 200）。
+    # 注意必须写成 %2E%2E：客户端会先把裸 `..` 规范化掉，根本到不了路由。
+    assert files_client.get("/api/download/%2E%2E").status_code == 400
+    assert files_client.get("/api/download/..%2F..%2Fetc%2Fpasswd").status_code == 404
+    assert files_client.get("/api/download/nothere.mp3").status_code == 404
+
+
+def test_download_file_enforces_owner(files_client):
+    from security_policy import Principal
+
+    tts = files_client.roots["TTS_OUTPUT_DIR"]
+    (tts / "other__voice.mp3").write_bytes(b"ID3")
+    files_client.principal_state["principal"] = Principal("tester", "editor")
+    assert files_client.get("/api/download/other__voice.mp3").status_code == 403
+
+    (tts / "tester__voice.mp3").write_bytes(b"ID3")
+    assert files_client.get("/api/download/tester__voice.mp3").status_code == 200
