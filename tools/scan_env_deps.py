@@ -7,9 +7,14 @@
 
 豁免方式：在命中行加注释 `# env-scan-allow: <理由>`，理由不能为空。
 用注释而不是全局白名单，是因为豁免必须贴着代码，评审时一眼能看到。
+
+`--root <目录>`：只扫指定目录（默认扫 src/、tools/ 与本文件所在仓库的 manage.py）。
+加它是为了让规则可被反证——把样本写进真实源码树是自找麻烦，而没被反证过的
+正则，松一格漏一类、紧一格就被团队整体绕过。
 """
 from __future__ import annotations
 
+import argparse
 import re
 import subprocess
 import sys
@@ -49,8 +54,8 @@ def _utf8_stdout() -> None:
         except (AttributeError, ValueError):
             pass
 
-def iter_files():
-    for root in TARGETS:
+def iter_files(targets=None, self_path=SELF):
+    for root in (targets or TARGETS):
         if not root.exists():
             continue
         if root.is_file():
@@ -59,14 +64,29 @@ def iter_files():
         for path in root.rglob("*.py"):
             if any(part in SKIP_DIRS for part in path.parts):
                 continue
-            if path.resolve() == SELF:  # 扫描器自身的模式定义不是待检代码
+            if path.resolve() == self_path:  # 扫描器自身的模式定义不是待检代码
                 continue
             yield path
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="硬编码环境依赖扫描")
+    ap.add_argument("--root", default=None, help="只扫该目录（默认：src/tools/manage.py）")
+    args = ap.parse_args(argv)
+
+    if args.root:
+        target = Path(args.root).resolve()
+        if not target.is_dir():
+            print(f"[ERROR] 目录不存在: {target}")
+            return 1
+        targets = [target]
+        base = target
+    else:
+        targets = TARGETS
+        base = REPO
+
     hits = []
-    for path in iter_files():
+    for path in iter_files(targets=targets):
         try:
             lines = path.read_text(encoding="utf-8").splitlines()
         except (UnicodeDecodeError, OSError):
@@ -91,7 +111,10 @@ def main() -> int:
 
     print(f"FAIL: 发现 {len(hits)} 处硬编码环境依赖")
     for path, lineno, kind, text in hits:
-        rel = path.relative_to(REPO)
+        try:
+            rel = path.relative_to(base)
+        except ValueError:
+            rel = path
         print(f"  [{kind}] {rel}:{lineno} {text}")
     print(f"\n如确需保留，在该行加注释：{ALLOW_MARK} <理由>")
     return 1
