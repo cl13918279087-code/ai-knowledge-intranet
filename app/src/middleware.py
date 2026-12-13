@@ -81,10 +81,15 @@ class RateLimitEntry:
         """
         检查是否允许请求
         Returns: (is_allowed, remaining_requests)
+
+        remaining 是**本次请求之后**还剩多少额度：放行时要减去这一次，
+        否则响应头里的 X-RateLimit-Remaining 会一直多算 1，
+        客户端按它退避会提前整整一轮再撞上 429。
         """
         current_count = self.get_count(window_start)
-        remaining = max(0, limit - current_count)
-        return current_count < limit, remaining
+        if current_count < limit:
+            return True, max(0, limit - current_count - 1)
+        return False, 0
 
 
 class InMemoryRateLimiter:
@@ -124,6 +129,17 @@ class InMemoryRateLimiter:
         for key in expired_keys:
             del self._store[key]
     
+    @staticmethod
+    def _reset_time(entry, current_time: float, window_seconds: int) -> int:
+        """额度真正恢复的时刻：窗口里最早那次请求滑出窗口的时间。
+
+        旧实现返回 window_start + window_seconds，而 window_start = now - window，
+        算出来就是"此刻"——等于告诉客户端马上重试，重试必然再吃一个 429。
+        """
+        if entry.timestamps:
+            return int(min(entry.timestamps) + window_seconds)
+        return int(current_time + window_seconds)
+
     async def check_rate_limit(
         self,
         identifier: str,
@@ -152,7 +168,7 @@ class InMemoryRateLimiter:
         if is_allowed:
             entry.add_request(current_time)
         
-        reset_time = int(window_start + config.window_seconds)
+        reset_time = self._reset_time(entry, current_time, config.window_seconds)
         
         return is_allowed, remaining, reset_time
     
@@ -186,7 +202,7 @@ class InMemoryRateLimiter:
         if is_allowed:
             entry.add_request(current_time)
         
-        reset_time = int(window_start + config.window_seconds)
+        reset_time = self._reset_time(entry, current_time, config.window_seconds)
         
         return is_allowed, remaining, reset_time
 
@@ -263,15 +279,18 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         
         if not is_allowed:
             # 返回限流响应
+            # 重试提示用真实的等待秒数：remaining 在被限流时恒为 0，
+            # 写成"请0秒后重试"等于告诉用户"立刻再来一次"。
+            retry_after = max(1, reset_time - int(time.time()))
             response = ErrorResponse.http_response(
                 code=ErrorCode.RATE_LIMITED,
-                message=f"操作太频繁，请{remaining}秒后重试",
+                message=f"操作太频繁，请{retry_after}秒后重试",
                 details={
                     "endpoint": path,
                     "limit": matched_config.authenticated_limit if is_authenticated 
                              else matched_config.anonymous_limit,
                     "window_seconds": matched_config.window_seconds,
-                    "retry_after": reset_time - int(time.time())
+                    "retry_after": retry_after
                 }
             )
             response.headers["X-RateLimit-Limit"] = str(
@@ -280,7 +299,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             )
             response.headers["X-RateLimit-Remaining"] = "0"
             response.headers["X-RateLimit-Reset"] = str(reset_time)
-            response.headers["Retry-After"] = str(reset_time - int(time.time()))
+            response.headers["Retry-After"] = str(retry_after)
             return response
         
         # 执行请求
@@ -386,4 +405,6 @@ def check_rate_limit_sync(
     if is_allowed:
         entry.add_request(current_time)
     
-    return is_allowed, remaining, int(window_start + config.window_seconds)
+    return is_allowed, remaining, InMemoryRateLimiter._reset_time(
+        entry, current_time, config.window_seconds
+    )
