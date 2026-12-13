@@ -136,10 +136,12 @@ def create_podcast(query: str, script: list | None = None,
         import re
         segments = re.split(r'\n{2,}', context)
         script = []
-        for i, seg in enumerate([s.strip() for s in segments if s.strip()]):
+        for seg in [s.strip() for s in segments if s.strip()]:
             if len(seg) < 20:
                 continue
-            role = "host" if i % 2 == 0 else "guest"
+            # 角色按"已入选的条目数"交替，不能按原始段落序号：短段被丢弃后
+            # 仍占掉一个角色位，会连着出现两个主持人，听起来像自言自语。
+            role = "host" if len(script) % 2 == 0 else "guest"
             script.append({"role": role, "text": seg[:500]})
 
     cleaned_script = []
