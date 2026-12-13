@@ -144,12 +144,23 @@ def aes_encrypt(text: str, aes_key: str) -> Optional[str]:
         # 生成16字节随机IV
         iv = bytes([random.randint(0, 255) for _ in range(16)])
 
-        # PKCS7填充（标准实现）
+        # 明文格式必须与解密端一致：
+        #   4 字节内容长度 + 内容 + 4 字节 AppId 长度 + AppId，然后整体 PKCS7 填充
+        # 旧实现只写「长度 + 内容 + 填充」，把 AppId 漏掉了，
+        # 于是自己加密的东西解出来没有 AppId，AppId 校验形同虚设，
+        # 加解密两端也就不再互为镜像。
         text_bytes = text.encode("utf-8")
+        appid_bytes = (WECOM_APP_ID or "").encode("utf-8")
         block_size = 32
-        pad_len = block_size - (len(text_bytes) + 4) % block_size
-        pad = bytes([pad_len] * pad_len)  # 修复：去掉多余的 +4
-        msg_with_len = struct.pack(">I", len(text_bytes)) + text_bytes + pad
+        plain = (
+            struct.pack(">I", len(text_bytes))
+            + text_bytes
+            + struct.pack(">I", len(appid_bytes))
+            + appid_bytes
+        )
+        pad_len = block_size - len(plain) % block_size
+        pad = bytes([pad_len] * pad_len)
+        msg_with_len = plain + pad
 
         from Crypto.Cipher import AES
         cipher = AES.new(key, AES.MODE_CBC, iv)
@@ -425,6 +436,10 @@ async def wecom_verify(request: Request):
     if not signature or not timestamp or not nonce:
         print("[WeCom] GET参数不完整，签名验证失败")
         raise HTTPException(status_code=403, detail="签名验证失败")
+    if not WECOM_TOKEN:
+        # 未配置 Token 时无法验证签名，必须拒绝（否则等于公开的验证接口）
+        print("[WeCom] 未配置 WECOM_TOKEN，无法验证签名")
+        raise HTTPException(status_code=403, detail="签名验证失败")
 
     try:
         # 将base64字符串解码为原始字节，再用 latin-1 解码为字符串（保持字节值）
@@ -478,25 +493,37 @@ async def wecom_callback(request: Request):
 
     # 验证签名：POST消息用Encrypt字段内容计算签名
     # 先尝试完整XML，再尝试单独Encrypt字段
+    #
+    # 安全要求（曾经的漏洞）：签名缺失时**不能**跳过校验直接处理。
+    # 这个回调是公开端点（签名在 handler 内校验），缺参数就放行等于
+    # 任何人都能伪造消息触发问答/摘要/生成任务，白白消耗算力并把
+    # 知识库内容吐给攻击者。
+    if not signature or not timestamp or not nonce:
+        print("[WeCom] 缺少签名参数，拒绝处理")
+        raise HTTPException(status_code=403, detail="签名验证失败")
+    if not WECOM_TOKEN:
+        # 没有配置 Token 就无法验证签名，此时必须拒绝，而不是"放行"
+        print("[WeCom] 未配置 WECOM_TOKEN，无法验证签名，拒绝处理")
+        raise HTTPException(status_code=403, detail="签名验证失败")
+
     encrypt_for_verify = None
-    if signature:
-        # 方法1：用完整XML字符串验证
-        if verify_url_signature(signature, WECOM_TOKEN, timestamp, nonce, encrypt=xml_str):
-            encrypt_for_verify = xml_str
-        else:
-            # 方法2：用Encrypt字段内容验证
-            try:
-                root = ET.fromstring(xml_str)  # noqa: S314
-                encrypt_val = root.find("Encrypt").text or ""
-                if encrypt_val and verify_url_signature(signature, WECOM_TOKEN, timestamp, nonce, encrypt=encrypt_val):
-                    encrypt_for_verify = encrypt_val
-                    print("[WeCom] 使用Encrypt字段内容验证签名")
-            except Exception as e:
-                print(f"[WeCom] XML解析/验证失败: {e}")
-        
-        if encrypt_for_verify is None:
-            print("[WeCom] 消息签名验证失败，跳过处理")
-            return PlainTextResponse("success")
+    # 方法1：用完整XML字符串验证
+    if verify_url_signature(signature, WECOM_TOKEN, timestamp, nonce, encrypt=xml_str):
+        encrypt_for_verify = xml_str
+    else:
+        # 方法2：用Encrypt字段内容验证
+        try:
+            root = ET.fromstring(xml_str)  # noqa: S314
+            encrypt_val = root.find("Encrypt").text or ""
+            if encrypt_val and verify_url_signature(signature, WECOM_TOKEN, timestamp, nonce, encrypt=encrypt_val):
+                encrypt_for_verify = encrypt_val
+                print("[WeCom] 使用Encrypt字段内容验证签名")
+        except Exception as e:
+            print(f"[WeCom] XML解析/验证失败: {e}")
+
+    if encrypt_for_verify is None:
+        print("[WeCom] 消息签名验证失败，拒绝处理")
+        raise HTTPException(status_code=403, detail="签名验证失败")
 
     # 解密消息（如果启用了AES加密）
     if WECOM_AES_KEY and encrypt_for_verify:
@@ -600,10 +627,11 @@ async def wecom_callback(request: Request):
         is_summary_cmd = cmd in ("摘要", "summary", "summarize")
         is_long_summary_cmd = cmd in ("长摘要", "详细摘要", "long_summary")
 
-        # 内容过长时（>100字符），即使命令被截断也优先当摘要处理
-        content_too_long = len(content) > 100
-
-        if is_long_summary_cmd or (is_summary_cmd and content_too_long):
+        # 摘要命令必须无条件生效。
+        # 旧实现写的是 `is_summary_cmd and content_too_long`（正文超过 100 字才算摘要），
+        # 于是"摘要：把这段话总结一下"这种最常见的短文本请求被当成普通问答，
+        # 直接去检索知识库回答——命令形同不存在。
+        if is_long_summary_cmd or is_summary_cmd:
             if not payload:
                 send_text_message(from_user, "📝 请提供要摘要的文本，例如：\n摘要：这里是被摘要的文本内容...", agent_id=agent_id)
             else:
