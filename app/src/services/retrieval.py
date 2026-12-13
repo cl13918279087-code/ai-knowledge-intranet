@@ -44,8 +44,9 @@ def filter_noisy_lines(text: str) -> str:
             if alpha_count <= 2:
                 continue
         filtered.append(stripped)
-    result = '\n'.join(filtered)
-    return re.sub(r'\n{3,}', '\n\n', result)
+    # 空行在上面已全部丢弃，这里不可能再出现连续空行，
+    # 原来的 re.sub(r'\n{3,}', '\n\n', ...) 是永远不会命中的死代码。
+    return '\n'.join(filtered)
 
 
 # ============ BM25 分词 ============
@@ -189,9 +190,21 @@ def bm25_search(query, top_k=BM25_TOP_K, principal=None):
     tokens = _tokenize(query)
     scores = bm25.get_scores(tokens)
     top_indices = np.argsort(scores)[::-1][:top_k]
+    tokenized = cache.get("tokenized") or []
+    query_tokens = set(tokens)
     hits = []
     for i in top_indices:
         if i >= len(docs):
+            continue
+        # 与查询没有任何词重合的文档必须丢掉：argsort 会把它们一并排进 top_k，
+        # 这些段落随后被拼进提示词，模型就会照着无关内容编答案
+        # （混合检索里更隐蔽——RRF 会给它们 1/(k+rank+1) 的分数）。
+        #
+        # 判定用"词重合"而不是"分数大于 0"：rank_bm25 的 IDF 在小语料上会退化成
+        # 0（2 条文档、词只出现在 1 条里时 idf 恰好为 0），此时真正命中的文档
+        # 分数也是 0，按分数过滤会把正确结果一起丢掉。
+        doc_tokens = tokenized[i] if i < len(tokenized) else _tokenize(docs[i])
+        if query_tokens and not (query_tokens & set(doc_tokens)):
             continue
         payload = payloads[i] if i < len(payloads) else {"source": "unknown", "text": docs[i]}
         hits.append({
