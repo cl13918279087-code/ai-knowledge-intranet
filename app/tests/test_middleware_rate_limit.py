@@ -43,11 +43,13 @@ def test_anonymous_search_is_limited_to_ten_per_minute(limited_app):
     assert blocked.status_code == 429
 
 
-def test_authenticated_caller_gets_the_higher_limit(limited_app):
+def test_unverified_bearer_header_still_uses_anonymous_limit(limited_app):
+    """随手写的 Bearer 不是"已认证"：过去这里能白拿 60 次/分钟的额度。"""
     client, _ = limited_app
     headers = {"Authorization": "Bearer token"}
-    for _ in range(11):
+    for _ in range(10):
         assert client.get("/api/search", headers=headers).status_code == 200
+    assert client.get("/api/search", headers=headers).status_code == 429
 
 
 def test_rate_limit_headers_are_attached_on_success(limited_app):

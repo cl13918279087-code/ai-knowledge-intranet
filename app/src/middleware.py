@@ -122,9 +122,10 @@ class InMemoryRateLimiter:
         # 清理1小时前的所有key
         cutoff = current_time - 3600
         
+        # 空 timestamps 的条目也要回收：只写不清会让 key 表随攻击面无限增长。
         expired_keys = [
             key for key, entry in self._store.items()
-            if entry.timestamps and min(entry.timestamps) < cutoff
+            if not entry.timestamps or min(entry.timestamps) < cutoff
         ]
         for key in expired_keys:
             del self._store[key]
@@ -140,38 +141,6 @@ class InMemoryRateLimiter:
             return int(min(entry.timestamps) + window_seconds)
         return int(current_time + window_seconds)
 
-    async def check_rate_limit(
-        self,
-        identifier: str,
-        endpoint: str,
-        config: RateLimitConfig
-    ) -> Tuple[bool, int, int]:
-        """
-        检查限流
-        Returns: (is_allowed, remaining, reset_time)
-        """
-        # 定期清理
-        current_time = time.time()
-        if current_time - self._last_cleanup > self._cleanup_interval:
-            self._cleanup_expired()
-            self._last_cleanup = current_time
-        
-        key = self._make_key(identifier, config.key_prefix)
-        window_start = current_time - config.window_seconds
-        
-        entry = self._store[key]
-        is_allowed, remaining = entry.is_allowed(
-            config.anonymous_limit,  # 默认匿名限制
-            window_start
-        )
-        
-        if is_allowed:
-            entry.add_request(current_time)
-        
-        reset_time = self._reset_time(entry, current_time, config.window_seconds)
-        
-        return is_allowed, remaining, reset_time
-    
     async def check_rate_limit_authenticated(
         self,
         identifier: str,
@@ -315,17 +284,16 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         return response
     
     def _check_authenticated(self, request: Request) -> bool:
-        """检查请求是否已认证"""
-        # 检查 Authorization header
-        auth_header = request.headers.get("authorization", "")
-        if auth_header.startswith("Bearer "):
-            return True
-        
-        # 检查其他认证相关header
-        if request.headers.get("X-User-Id") or request.headers.get("X-User-Role"):
-            return True
-        
-        return False
+        """检查请求是否已认证。
+
+        必须**验证**令牌，不能只看 header 在不在：旧实现里
+        `Authorization: Bearer <任意字符串>` 甚至只是自己加一个 `X-User-Id`
+        就算"已认证"，匿名用户凭空拿到 10–20 倍配额，限流形同虚设。
+        认证状态一律由 security 校验（解码 + 令牌版本比对）后给出。
+        """
+        from security import verified_principal
+
+        return verified_principal(request) is not None
 
 
 # ============ 依赖注入形式的限流检查 ============

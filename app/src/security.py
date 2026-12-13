@@ -206,6 +206,19 @@ def _principal_from_token(token: str) -> Optional[Principal]:
     return Principal(username=data.username, role=data.role.value)
 
 
+def verified_principal(request: Request) -> Optional[Principal]:
+    """校验请求携带的令牌并返回主体；无效一律返回 None。
+
+    其它中间件（限流）需要知道"这个请求到底是不是已认证用户"。判断依据必须是
+    **验过的令牌**，不能是"有没有 Authorization 头"——否则匿名用户随手写一行
+    `Authorization: Bearer x` 就能拿到认证用户的配额。
+    """
+    token = _bearer_token(request)
+    if not token:
+        return None
+    return _principal_from_token(token)
+
+
 def _should_audit(method: str, path: str) -> bool:
     if method.upper() in {"POST", "PUT", "PATCH", "DELETE"}:
         return True
