@@ -10,10 +10,14 @@
 所以每条命中都要么修掉，要么写进 `.secrets-allowlist` 并说明理由。
 
 用法：
-    python tools/scan_secrets.py            # 工作树 + 历史
-    python tools/scan_secrets.py --tree     # 只扫工作树
-    python tools/scan_secrets.py --history  # 只扫历史
+    python tools/scan_secrets.py                 # 工作树 + 历史
+    python tools/scan_secrets.py --tree          # 只扫工作树
+    python tools/scan_secrets.py --history       # 只扫历史
+    python tools/scan_secrets.py --root <目录>   # 扫别的仓库（回归测试用）
 退出码 0 = 无未豁免命中，1 = 有命中。
+
+`--root` 是给测试用的：扫描规则的误报会让人往 allowlist 里堆垃圾，漏报会直接
+放走密钥。两种错都得能反证，而反证不可能拿真实仓库做样本。
 """
 from __future__ import annotations
 
@@ -61,11 +65,12 @@ def _utf8_stdout() -> None:
         except (AttributeError, ValueError):
             pass
 
-def load_allowlist() -> list[tuple[str, str]]:
+def load_allowlist(allowlist: Path | None = None) -> list[tuple[str, str]]:
+    allowlist = allowlist or ALLOWLIST
     entries = []
-    if not ALLOWLIST.exists():
+    if not allowlist.exists():
         return entries
-    for raw in ALLOWLIST.read_text(encoding="utf-8").splitlines():
+    for raw in allowlist.read_text(encoding="utf-8").splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
@@ -95,17 +100,19 @@ def scan_text(text: str, path: str, lineno_base: int | str, entries, hits: list)
             hits.append((path, lineno, kind, line.strip()[:140]))
 
 
-def tree_scan(entries) -> list:
+def tree_scan(entries, repo: Path | None = None, allowlist: Path | None = None) -> list:
+    repo = repo or REPO
+    allowlist = allowlist or ALLOWLIST
     files = subprocess.run(
-        ["git", "-C", str(REPO), "ls-files"],
+        ["git", "-C", str(repo), "ls-files"],
         capture_output=True, text=True, check=True,
     ).stdout.split()
     hits = []
     for rel in files:
-        path = REPO / rel
+        path = repo / rel
         if path.suffix.lower() in SKIP_SUFFIXES or not path.is_file():
             continue
-        if path.resolve() == ALLOWLIST.resolve():
+        if path.resolve() == allowlist.resolve():
             # 豁免清单本身必然包含被豁免的匹配串，扫它没有意义（会自我命中）
             continue
         try:
@@ -116,10 +123,12 @@ def tree_scan(entries) -> list:
     return hits
 
 
-def history_scan(entries) -> list:
+def history_scan(entries, repo: Path | None = None, allowlist: Path | None = None) -> list:
     """逐提交扫新增行。只看 `+` 行，避免同一行被反复计入。"""
+    repo = repo or REPO
+    allowlist = allowlist or ALLOWLIST
     log = subprocess.run(
-        ["git", "-C", str(REPO), "log", "-p", "--no-color", "--all", "--format=commit %H"],
+        ["git", "-C", str(repo), "log", "-p", "--no-color", "--all", "--format=commit %H"],
         capture_output=True, text=True, check=True,
     ).stdout
     hits = []
@@ -132,7 +141,7 @@ def history_scan(entries) -> list:
             continue
         if line.startswith("diff --git "):
             path = line.split(" b/")[-1]
-            skipping = path == ALLOWLIST.name  # 豁免清单自身不参与历史扫描
+            skipping = path == allowlist.name  # 豁免清单自身不参与历史扫描
             continue
         if not line.startswith("+") or line.startswith("+++"):
             continue
@@ -146,16 +155,22 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--tree", action="store_true")
     ap.add_argument("--history", action="store_true")
+    ap.add_argument("--root", default=None, help="被扫描仓库根目录（默认本仓库）")
     args = ap.parse_args()
+    repo = Path(args.root).resolve() if args.root else REPO
+    if not (repo / ".git").exists():
+        print(f"[ERROR] 不是 git 仓库: {repo}")
+        return 1
+    allowlist = repo / ALLOWLIST.name
     do_tree = args.tree or not (args.tree or args.history)
     do_hist = args.history or not (args.tree or args.history)
 
-    entries = load_allowlist()
+    entries = load_allowlist(allowlist)
     hits = []
     if do_tree:
-        hits += tree_scan(entries)
+        hits += tree_scan(entries, repo, allowlist)
     if do_hist:
-        hits += history_scan(entries)
+        hits += history_scan(entries, repo, allowlist)
 
     if not hits:
         scope = "+".join([s for s, on in (("tree", do_tree), ("history", do_hist)) if on])
