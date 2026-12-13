@@ -127,14 +127,14 @@ def test_disabled_middleware_lets_everything_through(monkeypatch):
 def test_different_clients_have_independent_buckets(limited_app):
     client, _ = limited_app
     for _ in range(10):
-        client.get("/api/search", headers={"X-Forwarded-For": "10.0.0.1"})
-    assert client.get("/api/search", headers={"X-Forwarded-For": "10.0.0.1"}).status_code == 429
-    assert client.get("/api/search", headers={"X-Forwarded-For": "10.0.0.2"}).status_code == 200
+        client.get("/api/search", headers={"X-Forwarded-For": "198.51.100.11"})
+    assert client.get("/api/search", headers={"X-Forwarded-For": "198.51.100.11"}).status_code == 429
+    assert client.get("/api/search", headers={"X-Forwarded-For": "198.51.100.12"}).status_code == 200
 
 
 def test_forwarded_for_wins_over_real_ip(limited_app):
     client, _ = limited_app
-    headers = {"X-Forwarded-For": "203.0.113.5, 10.0.0.9", "X-Real-IP": "198.51.100.7"}
+    headers = {"X-Forwarded-For": "203.0.113.5, 203.0.113.9", "X-Real-IP": "198.51.100.7"}
     for _ in range(10):
         client.get("/api/search", headers=headers)
     # 换成另一个"代理"IP 但仍是同一个真实客户端，必须继续被限
@@ -256,7 +256,7 @@ def test_rate_limit_checker_enforces_configured_endpoint(monkeypatch):
     import asyncio
 
     class _Req:
-        headers = {"x-forwarded-for": "10.10.10.10"}
+        headers = {"x-forwarded-for": "203.0.113.10"}
         client = None
 
     monkeypatch.setattr(M, "rate_limiter", M.InMemoryRateLimiter())
