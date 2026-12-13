@@ -468,10 +468,13 @@ async def delete_document(doc_id: str):
         deleted = 0
         offset = None
         while True:
+            # offset 必须传回去：Qdrant 的无状态分页靠它推进。漏传就会永远拿第一页，
+            # 在 while 里反复删同一批点——大文档（>100 chunk）删除请求会卡死整个事件循环。
             results, offset = client.scroll(
                 collection_name=COLLECTION_NAME,
                 scroll_filter={"must": [{"key": "doc_id", "match": {"value": doc_id}}]},
-                limit=100, with_payload=False, with_vectors=False
+                limit=100, offset=offset,
+                with_payload=False, with_vectors=False
             )
             if not results:
                 break

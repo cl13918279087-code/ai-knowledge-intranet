@@ -31,7 +31,12 @@ import routers.chat as chat_router  # noqa: E402
 import routers.search as search_router  # noqa: E402
 import routers.summarize as summarize_router  # noqa: E402
 import routers.synthesize as synth_router  # noqa: E402
+import routers.documents as _docs_module  # noqa: E402
 import routers.system as system_router  # noqa: E402
+
+# docs_client 会把 `_bg_vectorize` 换成空操作（正常用例不该真去向量化）。
+# 要测它本身，得在夹具动手之前抓住真函数——这就是那一份。
+_REAL_BG_VECTORIZE = _docs_module._bg_vectorize
 
 
 class FakePoint:
@@ -1203,3 +1208,158 @@ def test_run_tts_dialogue_without_script_reports_error(docs_client):
     state = _task_state(task_id)
     assert state["status"] == "error"
     assert "script" in state["message"]
+
+
+# ---------- 后台向量化的状态机 ----------
+# `_bg_vectorize` 的失败缝在上传路径上最贵：文件已落盘、界面显示"处理中"，
+# 检索却永远搜不到。它有三条路——正常完成、异常、以及另一个线程已经做完
+# 而自己该让路（让路判断写错就会重复向量化，同一份文档进库两次）。
+
+
+def test_bg_vectorize_records_success(docs_client, monkeypatch, tmp_path):
+    import routers.documents as docs_router
+
+    monkeypatch.setattr(docs_router, "vectorize_document", lambda *a, **k: {"chunks": 7}, raising=False)
+    monkeypatch.setattr(docs_router, "_save_upload_status", lambda: None, raising=False)
+    src = tmp_path / "a.txt"
+    src.write_text("内容", encoding="utf-8")
+
+    _REAL_BG_VECTORIZE(str(src), "doc_success", "说明.txt")
+
+    status = docs_router._upload_status["doc_success"]
+    assert status["status"] == "success"
+    assert status["chunks"] == 7
+
+
+def test_bg_vectorize_records_failure_with_reason(docs_client, monkeypatch, tmp_path):
+    """异常必须落成 failed 并带原因；只打日志不写状态，前端会一直轮询。"""
+    import routers.documents as docs_router
+
+    def _boom(*a, **k):
+        raise RuntimeError("嵌入模型不可用")
+
+    monkeypatch.setattr(docs_router, "vectorize_document", _boom, raising=False)
+    monkeypatch.setattr(docs_router, "_save_upload_status", lambda: None, raising=False)
+    src = tmp_path / "b.txt"
+    src.write_text("内容", encoding="utf-8")
+
+    _REAL_BG_VECTORIZE(str(src), "doc_fail", "说明.txt")
+
+    status = docs_router._upload_status["doc_fail"]
+    assert status["status"] == "failed"
+    assert "嵌入模型不可用" in status["error"]
+
+
+def test_bg_vectorize_skips_when_another_thread_finished(docs_client, monkeypatch, tmp_path):
+    """并发上传同一文件时，后到者必须让路——否则同一文档被向量化两遍。"""
+    import threading
+
+    import routers.documents as docs_router
+
+    calls = []
+    monkeypatch.setattr(
+        docs_router, "vectorize_document", lambda *a, **k: calls.append(1) or {"chunks": 1}, raising=False
+    )
+    monkeypatch.setattr(docs_router, "_save_upload_status", lambda: None, raising=False)
+
+    docs_router._upload_status["doc_dup"] = {"status": "success", "chunks": 3, "error": ""}
+    docs_router._vectorize_locks.pop("doc_dup", None)
+
+    holder_ready = threading.Event()
+    release_holder = threading.Event()
+
+    def hold_lock():
+        # 锁表是模块私有的 dict，没有公开的取锁函数，直接按模块自己的方式登记
+        with docs_router._vectorize_locks_lock:
+            lock = docs_router._vectorize_locks.setdefault("doc_dup", threading.Lock())
+        lock.acquire()
+        holder_ready.set()
+        release_holder.wait(5)
+        lock.release()
+
+    holder = threading.Thread(target=hold_lock)
+    holder.start()
+    assert holder_ready.wait(5)
+
+    release_holder.set()
+    src = tmp_path / "c.txt"
+    src.write_text("内容", encoding="utf-8")
+    _REAL_BG_VECTORIZE(str(src), "doc_dup", "说明.txt")
+    holder.join(5)
+
+    assert calls == [], "已完成的任务不应再次向量化"
+
+
+# ---------- 删除与下载 ----------
+
+
+class ScrollableQdrant(FakeQdrant):
+    """按 offset 分页返回的 Qdrant 桩：删除逻辑靠分页循环清空全部 chunk。"""
+
+    def __init__(self, pages):
+        self.pages = pages
+        self.deleted: list = []
+        self.offsets_seen: list = []
+
+    def scroll(self, **kwargs):
+        offset = kwargs.get("offset")
+        self.offsets_seen.append(offset)
+        index = 0 if offset is None else offset
+        page = self.pages[index] if index < len(self.pages) else []
+        next_offset = index + 1 if index + 1 < len(self.pages) else None
+        return page, next_offset
+
+    def delete(self, collection_name, points):
+        self.deleted.extend(points)
+
+
+def test_delete_document_removes_all_pages_and_files(docs_client, monkeypatch):
+    import config as cfg
+    import routers.documents as docs_router
+
+    pages = [[FakePoint("1"), FakePoint("2")], [FakePoint("3")]]
+    fake = ScrollableQdrant(pages)
+    monkeypatch.setattr(docs_router, "get_qdrant_client", lambda: fake, raising=False)
+    (cfg.UPLOAD_DIR / "doc_del__a.txt").write_text("x", encoding="utf-8")
+
+    response = docs_client.delete("/api/docs/doc_del")
+    assert response.status_code == 200, response.text
+    assert response.json()["deleted_chunks"] == 3
+    assert fake.deleted == ["1", "2", "3"]
+    # 分页必须真的推进：漏传 offset 会一直拿第一页，在 while 里反复删同一批点
+    # （大文档删除请求会卡死事件循环——这是修掉的真 bug）
+    assert fake.offsets_seen == [None, 1]
+    assert not (cfg.UPLOAD_DIR / "doc_del__a.txt").exists()
+
+
+def test_delete_document_reports_qdrant_failure(docs_client, monkeypatch):
+    import routers.documents as docs_router
+
+    class BrokenQdrant(FakeQdrant):
+        def scroll(self, **kwargs):
+            raise RuntimeError("Qdrant 连接失败")
+
+    monkeypatch.setattr(docs_router, "get_qdrant_client", lambda: BrokenQdrant(), raising=False)
+    response = docs_client.delete("/api/docs/doc_x")
+    assert response.status_code == 500
+    assert "Qdrant 连接失败" in response.text
+
+
+def test_download_doc_rejects_traversal_and_bad_ext(docs_client):
+    assert docs_client.get("/api/docs/..%2Fetc%2Fpasswd/download").status_code in (400, 404)
+    assert docs_client.get("/api/docs/evil.exe/download").status_code == 400
+
+
+def test_download_doc_missing_file_is_404(docs_client):
+    assert docs_client.get("/api/docs/nothere.txt/download").status_code == 404
+
+
+def test_download_doc_serves_existing_file(docs_client):
+    import config as cfg
+
+    target = cfg.DOCUMENTS_DIR / "good.txt"
+    target.write_text("正文", encoding="utf-8")
+    response = docs_client.get("/api/docs/good.txt/download")
+    assert response.status_code == 200
+    assert response.content.decode("utf-8") == "正文"
+
