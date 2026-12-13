@@ -873,3 +873,333 @@ def test_upload_status_persistence_keeps_only_terminal_states(docs_client, tmp_p
 
     assert set(restored) == {"a.txt", "c.txt"}
     assert restored["c.txt"]["error"] == "模型未加载"
+
+
+# ---------- 对话三种模式 ----------
+# chat_mode 决定要不要检索、引用哪些来源、带不带历史。三种模式走的是同一段代码
+# 的三个分支，出错方式很安静：检索了却把来源丢掉（用户看不到出处），或纯聊天
+# 却混进知识库内容（答非所问且泄漏文档标题）。
+
+
+def _chat(client, **payload):
+    body = {"query": "什么是向量检索"}
+    body.update(payload)
+    return client.post("/api/chat", json=body)
+
+
+def test_chat_pure_chat_has_no_sources(client, monkeypatch):
+    import routers.chat as chat_router
+
+    def _boom(*a, **k):
+        raise AssertionError("pure_chat 不应触发检索")
+
+    monkeypatch.setattr(chat_router, "hybrid_search", _boom, raising=False)
+    response = _chat(client, chat_mode="pure_chat")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["sources"] == []
+    assert body["answer"] == "桩生成的答案"
+
+
+def test_chat_knowledge_only_returns_deduped_sources(client, monkeypatch):
+    """同一文档命中多个 chunk 时，来源列表按标题去重，不能刷屏。"""
+    import routers.chat as chat_router
+
+    def _two_chunks_same_doc(*a, **k):
+        return [
+            {"id": "c1", "score": 0.9, "payload": FakePoint().payload, "vector_score": 0.9},
+            {"id": "c2", "score": 0.8, "payload": FakePoint().payload, "vector_score": 0.8},
+        ]
+
+    monkeypatch.setattr(chat_router, "hybrid_search", _two_chunks_same_doc, raising=False)
+    response = _chat(client, chat_mode="knowledge_only")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert len(body["sources"]) == 1
+    assert body["sources"][0]["doc_title"] == "测试文档"
+    assert body["metadata"]["knowledge_sources"] == 1
+
+
+def test_chat_semantic_mode_maps_hits(client, monkeypatch):
+    import routers.chat as chat_router
+
+    monkeypatch.setattr(chat_router, "semantic_search", lambda *a, **k: [FakePoint()], raising=False)
+    body = _chat(client, chat_mode="knowledge_only", mode="semantic").json()
+    assert body["sources"][0]["doc_title"] == "测试文档"
+
+
+def test_chat_bm25_mode_fetches_payload_from_qdrant(client, monkeypatch):
+    """bm25 只回 id+score，payload 得回查 Qdrant；这条路径以前没有任何测试。"""
+    import routers.chat as chat_router
+
+    monkeypatch.setattr(
+        chat_router, "bm25_search", lambda *a, **k: [{"id": "doc_001", "score": 1.0}], raising=False
+    )
+    body = _chat(client, chat_mode="knowledge_only", mode="bm25").json()
+    assert body["sources"][0]["doc_title"] == "测试文档"
+    assert body["sources"][0]["relevance_score"] == 1.0
+
+
+def test_chat_with_history_replays_previous_messages(client):
+    import routers.chat as chat_router
+
+    chat_router._append_message("sess_hist", "user", "上一轮问题")
+    chat_router._append_message("sess_hist", "assistant", "上一轮回答")
+    body = _chat(client, chat_mode="with_history", session_id="sess_hist", top_k_history=5).json()
+
+    assert body["session_id"] == "sess_hist"
+    assert [m["content"] for m in body["history_used"]] == ["上一轮问题", "上一轮回答"]
+    assert body["metadata"]["history_turns"] == 1
+
+
+def test_chat_generates_session_id_when_absent(client):
+    body = _chat(client, chat_mode="pure_chat").json()
+    assert body["session_id"].startswith("sess_")
+
+
+def test_chat_llm_failure_returns_500_with_reason(client, monkeypatch):
+    import routers.chat as chat_router
+
+    def _boom(*a, **k):
+        raise RuntimeError("模型未响应")
+
+    monkeypatch.setattr(chat_router, "ollama_generate", _boom, raising=False)
+    response = _chat(client, chat_mode="pure_chat")
+    assert response.status_code == 500
+    assert "模型未响应" in response.text
+
+
+# ---------- 多文档合成 ----------
+# 合成有两个版本（流式 / 同步）共用同一段上下文构建与 prompt 分派。三个
+# output_format 分支以前一条都没跑过；而 404 分支决定"搜不到文档时用户看到
+# 什么"，如果它退化成 500 或空 200，前端会一直转圈。
+
+
+def _sse_events(text: str) -> list[str]:
+    return [line[7:] for line in text.splitlines() if line.startswith("event: ")]
+
+
+def test_synthesize_stream_returns_404_when_no_docs(client, monkeypatch):
+    import routers.synthesize as synth
+
+    monkeypatch.setattr(synth, "_build_synth_context", lambda *a, **k: None, raising=False)
+    response = client.post("/api/synthesize", json={"query": "不存在的主题"})
+    assert response.status_code == 404
+    assert "未找到" in response.text
+
+
+def test_synthesize_sync_returns_404_when_no_docs(client, monkeypatch):
+    import routers.synthesize as synth
+
+    monkeypatch.setattr(synth, "_build_synth_context", lambda *a, **k: None, raising=False)
+    response = client.post("/api/synthesize/sync", json={"query": "不存在的主题"})
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize("fmt", ["markdown", "text", "json"])
+def test_synthesize_stream_emits_sources_then_done(client, monkeypatch, fmt):
+    """三个 prompt 分支都要覆盖：sources 事件必须先出，前端才敢边收边渲染。"""
+    import routers.synthesize as synth
+
+    async def _fake_stream(*a, **k):
+        yield {"response": "片段一"}
+        yield {"response": "片段二"}
+        yield {"done": True}
+
+    monkeypatch.setattr(synth, "ollama_generate_stream", _fake_stream, raising=False)
+    response = client.post("/api/synthesize", json={"query": "向量检索", "output_format": fmt})
+    assert response.status_code == 200, response.text
+    events = _sse_events(response.text)
+    assert events[0] == "sources"
+    assert "token" in events
+    assert events[-1] == "done"
+
+
+def test_synthesize_stream_reports_generation_error_but_still_closes(client, monkeypatch):
+    """流已开、生成中途失败时不能再改 HTTP 状态码，只能发 error 事件并以 done 收尾。"""
+    import routers.synthesize as synth
+
+    async def _broken_stream(*a, **k):
+        yield {"response": "开头"}
+        raise RuntimeError("模型断开")
+
+    monkeypatch.setattr(synth, "ollama_generate_stream", _broken_stream, raising=False)
+    response = client.post("/api/synthesize", json={"query": "向量检索"})
+    assert response.status_code == 200
+    events = _sse_events(response.text)
+    assert "error" in events
+    assert events[-1] == "done"
+
+
+def test_synthesize_sync_returns_sources_and_content(client):
+    response = client.post("/api/synthesize/sync", json={"query": "向量检索"})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["content"] == "桩生成的答案"
+    assert body["total_docs_used"] == 1
+    assert body["sources"][0]["doc_title"] == "测试文档"
+
+
+def test_synthesize_sync_returns_500_with_reason(client, monkeypatch):
+    import routers.synthesize as synth
+
+    def _boom(*a, **k):
+        raise RuntimeError("模型未响应")
+
+    monkeypatch.setattr(synth, "ollama_generate", _boom, raising=False)
+    response = client.post("/api/synthesize/sync", json={"query": "向量检索"})
+    assert response.status_code == 500
+    assert "模型未响应" in response.text
+
+
+# ---------- 魔数嗅探 ----------
+# 表格里少写一个签名，就等于那个扩展名可以被任意内容冒充；写成宽松判断（比如
+# 只校验长度）则整个门禁失效。逐格式钉住，新增格式时漏登记会在这里变红。
+
+
+@pytest.mark.parametrize(
+    "ext,magic",
+    [
+        (".pdf", b"%PDF-1.7"),
+        (".png", b"\x89PNG\r\n\x1a\n"),
+        (".jpg", b"\xff\xd8\xff\xe0"),
+        (".jpeg", b"\xff\xd8\xff\xe1"),
+        (".gif", b"GIF89a"),
+        (".webp", b"RIFF"),
+        (".docx", b"PK\x03\x04"),
+        (".xlsx", b"PK\x03\x04"),
+        (".pptx", b"PK\x03\x04"),
+        (".doc", b"\xd0\xcf\x11\xe0"),
+    ],
+)
+def test_magic_matches_accepts_declared_signature(ext, magic):
+    import routers.documents as docs_router
+
+    assert docs_router._magic_matches(ext, magic) is True
+
+
+@pytest.mark.parametrize("ext", [".pdf", ".png", ".docx", ".doc", ".webp"])
+def test_magic_matches_rejects_executable_content(ext):
+    """把 exe 改名成 .pdf 是这类门禁最典型的绕过手法。"""
+    import routers.documents as docs_router
+
+    assert docs_router._magic_matches(ext, b"MZ\x90\x00") is False
+
+
+@pytest.mark.parametrize("ext", [".txt", ".md", ".xls"])
+def test_magic_matches_passes_formats_without_signature(ext):
+    """没有可靠魔数的格式必须放行，否则纯文本永远传不进来。"""
+    import routers.documents as docs_router
+
+    assert docs_router._magic_matches(ext, "任意内容".encode()) is True
+
+
+# ---------- 生成任务的检索分支 ----------
+# 只要 query 而不给 llm_text 时，后台会先检索再让 LLM 出 JSON。这里三个坑：
+# 检索空结果必须报"未找到"而不是让 LLM 凭空编；LLM 输出必须能解析成 JSON，
+# 解析不出来要明说是 LLM 的问题（否则用户只会看到"失败"两个字）。
+
+
+def test_run_ppt_query_without_docs_reports_not_found(docs_client, monkeypatch):
+    import routers.generate as gen_router
+    from schemas import PPTGenerateRequest
+
+    monkeypatch.setattr(gen_router, "_build_synth_context", lambda *a, **k: None, raising=False)
+    task_id = "t-ppt-nodoc"
+    gen_router.task_put(task_id, "ppt")
+    gen_router._run_ppt(task_id, PPTGenerateRequest(topic="主题", query="没有文档的主题"))
+
+    state = _task_state(task_id)
+    assert state["status"] == "error"
+    assert "未找到" in state["message"]
+
+
+def test_run_ppt_rejects_non_json_llm_output(docs_client, monkeypatch):
+    import routers.generate as gen_router
+    import content_gen.ppt_generator as ppt_mod
+    from schemas import PPTGenerateRequest
+
+    monkeypatch.setattr(
+        gen_router,
+        "_build_synth_context",
+        # 真实实现返回 (context_text, sources)，sources 是 (标题, chunk, 分数, 摘录) 四元组
+        lambda *a, **k: ("参考资料正文", [("测试文档", 1, 0.9, "参考内容")]),
+        raising=False,
+    )
+    monkeypatch.setattr(gen_router, "ollama_generate", lambda *a, **k: {"response": "抱歉，我无法完成"}, raising=False)
+    # 解析失败就不该走到生成器；真走到了这里会抛 AssertionError 让用例失败
+    monkeypatch.setattr(
+        ppt_mod, "generate_pptx", lambda **kw: (_ for _ in ()).throw(AssertionError("不应调用生成器")), raising=False
+    )
+
+    task_id = "t-ppt-badjson"
+    gen_router.task_put(task_id, "ppt")
+    gen_router._run_ppt(task_id, PPTGenerateRequest(topic="主题", query="向量检索"))
+
+    state = _task_state(task_id)
+    assert state["status"] == "error"
+    assert "LLM未返回有效JSON" in state["message"]
+
+
+def test_run_ppt_query_with_valid_json_succeeds(docs_client, monkeypatch):
+    import routers.generate as gen_router
+    import content_gen.ppt_generator as ppt_mod
+    from schemas import PPTGenerateRequest
+
+    captured = {}
+
+    def _fake_pptx(**kwargs):
+        captured.update(kwargs)
+        return "/tmp/out/检索生成.pptx"
+
+    monkeypatch.setattr(
+        gen_router,
+        "_build_synth_context",
+        # 真实实现返回 (context_text, sources)，sources 是 (标题, chunk, 分数, 摘录) 四元组
+        lambda *a, **k: ("参考资料正文", [("测试文档", 1, 0.9, "参考内容")]),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        gen_router,
+        "ollama_generate",
+        lambda *a, **k: {"response": '{"title":"检索生成","sections":[{"heading":"一","type":"content","body":["要点"]}]}'},
+        raising=False,
+    )
+    monkeypatch.setattr(ppt_mod, "generate_pptx", _fake_pptx, raising=False)
+
+    task_id = "t-ppt-json"
+    gen_router.task_put(task_id, "ppt")
+    gen_router._run_ppt(task_id, PPTGenerateRequest(topic="主题", query="向量检索"))
+
+    state = _task_state(task_id)
+    assert state["status"] == "ok"
+    assert state["result"]["filename"] == "检索生成.pptx"
+    assert captured["sources"], "检索来源必须传给生成器，否则 PPT 里没有出处"
+    assert captured["sections"][0]["heading"] == "一"
+
+
+def test_run_infographic_query_without_docs_reports_not_found(docs_client, monkeypatch):
+    import routers.generate as gen_router
+    from schemas import InfographicGenerateRequest
+
+    monkeypatch.setattr(gen_router, "_build_synth_context", lambda *a, **k: None, raising=False)
+    task_id = "t-info-nodoc"
+    gen_router.task_put(task_id, "infographic")
+    gen_router._run_infographic(task_id, InfographicGenerateRequest(topic="主题", query="没有文档的主题"))
+
+    state = _task_state(task_id)
+    assert state["status"] == "error"
+    assert "未找到" in state["message"]
+
+
+def test_run_tts_dialogue_without_script_reports_error(docs_client):
+    import routers.generate as gen_router
+    from schemas import TTSGenerateRequest
+
+    task_id = "t-tts-dialogue"
+    gen_router.task_put(task_id, "tts")
+    gen_router._run_tts(task_id, TTSGenerateRequest(mode="dialogue"))
+
+    state = _task_state(task_id)
+    assert state["status"] == "error"
+    assert "script" in state["message"]
