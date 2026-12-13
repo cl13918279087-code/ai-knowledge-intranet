@@ -108,9 +108,12 @@ docs/
 改 `app/requirements.txt` 是本仓库最容易漏步的操作，因为一次改动会同时触发三道门禁。按下面顺序做，不要跳步。
 
 1. 先改 `app/requirements.txt`，只写直接依赖，不写传递依赖。
-2. 本地跑一次扫描：`pip-audit -r app/requirements.txt --no-deps`，有命中就先升级而不是先加豁免。
-3. 重新生成哈希锁：`gh workflow run lockgen.yml`，跑完后 `gh run download <run-id> -n requirements-lock -D /tmp/lock` 取回并覆盖 `app/requirements.lock`。不要在本地直接 `pip-compile`，本机环境与 CI 不一致会产出不同哈希集。
-4. 等 `dep-audit` 与 `lockverify` 都绿再合并。
+2. 同步改 `app/requirements-ci.txt`：凡是两份清单都有的包，版本必须一字不差。只写测试/静态检查工具才用的包（pytest 系、ruff、mypy、pypdf）。这条纪律由 `app/tools/check_ci_requirements.py` 在 app-ci 里强制，漂移直接红。
+   为什么要在意：CI 曾经用一行浮动安装，门禁实际跑在 pydantic 2.14 / qdrant-client 1.20 上，而发布锁的是 2.9.2 / 1.17.1——测试绿不代表要发的这组能跑；同时上游发版会让同一份源码突然变红（2026-12-13 就被 mypy/pydantic 存根变更坑过一次，13 处错误）。
+3. 本地跑一次扫描：`pip-audit -r app/requirements.txt --no-deps`，有命中就先升级而不是先加豁免。
+4. 重新生成哈希锁：`gh workflow run lockgen.yml`，跑完后 `gh run download <run-id> -n requirements-lock -D /tmp/lock` 取回并覆盖 `app/requirements.lock`。不要在本地直接 `pip-compile`，本机环境与 CI 不一致会产出不同哈希集。
+5. 如改动影响 schema（pydantic 版本变了、请求/响应模型变了），要在 `requirements-ci.txt` 那套版本里重建契约：`python tools/export_openapi.py`，否则 `openapi.json` 会带着另一版本的 schema 细节入库。
+6. 等 `dep-audit` 与 `lockverify` 都绿再合并。
 
 关于豁免：`app/.audit-allowlist.json` 的每一条必须写全 `id`、`package`、`reason`、`expires`、`owner` 五个字段，缺一个门禁直接失败，过期条目自动转红。豁免只接受两种情况：该漏洞在本项目调用路径上不可达（须写清为什么不可达），或修复版本尚未发布（须写清跟踪方式与复查日期）。“先豁免掉把流水线放过”不是可接受的理由。
 
