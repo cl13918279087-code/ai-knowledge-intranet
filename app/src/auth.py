@@ -411,7 +411,10 @@ class JWTManager:
             "exp": expires,
             "iat": now,
             "ver": int(token_version),
-            "token_type": "access"
+            "token_type": "access",
+            # 没有 jti 时，同一秒内两次签发载荷完全相同，refresh 会原样吐回
+            # 调用方递过来的那个字符串（exp 也没延长），日志里两次签发不可区分。
+            "jti": secrets.token_hex(8),
         }
 
         token = jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
@@ -467,6 +470,34 @@ def token_still_valid(data: TokenData) -> bool:
     return user_store.is_token_current(data.username, data.token_version)
 
 
+def _resolve_allow_register() -> bool:
+    """解析注册开关。
+
+    全项目其它开关都是 AIKB_ 前缀（AIKB_AUTH_MODE / AIKB_ADMIN_PASSWORD / ...），
+    这里以前读的是 AUTH_ALLOW_REGISTER，而且 `.env.example` 里根本没写这一项：
+    运维照文档配 AIKB_ALLOW_REGISTER=true 是无效的，注册功能永远打不开。
+    旧名保留作为兼容回退。
+    """
+    raw = os.environ.get("AIKB_ALLOW_REGISTER")
+    if raw is None:
+        raw = os.environ.get("AUTH_ALLOW_REGISTER", "false")
+    return raw.strip().lower() == "true"
+
+
+def _resolve_anonymous_role() -> UserRole:
+    """解析 AIKB_ANONYMOUS_ROLE。
+
+    `.env.example` 里一直写着这一项，但 `AuthConfig.ANONYMOUS_ROLE` 以前是硬编码
+    `UserRole.VIEWER`，改环境变量完全不生效——典型的"文档写了、代码没读"。
+    非法值一律退回最小权限，不要让拼错的角色名变成未定义行为。
+    """
+    raw = (os.environ.get("AIKB_ANONYMOUS_ROLE") or "viewer").strip().lower()
+    try:
+        return UserRole(raw)
+    except ValueError:
+        return UserRole.VIEWER
+
+
 class AuthConfig:
     """
     认证配置
@@ -475,10 +506,10 @@ class AuthConfig:
     # Fail-closed: authentication is enabled unless explicitly disabled for a
     # throwaway local environment.
     ALLOW_ALL: bool = os.environ.get("AIKB_AUTH_MODE", "strict").strip().lower() == "permissive"
-    # 是否允许用户注册
-    ALLOW_REGISTER: bool = os.environ.get("AUTH_ALLOW_REGISTER", "false").lower() == "true"
-    # 默认未认证用户的角色
-    ANONYMOUS_ROLE: UserRole = UserRole.VIEWER
+    # 注册开关（可由 AIKB_ALLOW_REGISTER 打开）
+    ALLOW_REGISTER: bool = _resolve_allow_register()
+    # 默认未认证用户的角色（可由 AIKB_ANONYMOUS_ROLE 覆盖）
+    ANONYMOUS_ROLE: UserRole = _resolve_anonymous_role()
 
     @classmethod
     def is_auth_enabled(cls) -> bool:
@@ -756,8 +787,9 @@ def create_auth_router():
         """修改本人口令。
 
         必须校验旧口令,避免令牌泄露后直接改密劫持账号;新口令最短 12 位并
-        拒绝与旧口令相同。改密后旧令牌仍有效直至过期(无状态 JWT 的固有代价),
-        如需即时失效需引入令牌版本号,已记入待办。
+        拒绝与旧口令相同。改密会递增 ``User.token_version``,所有已签发令牌
+        (包括本次请求携带的那个)立即失效,因此响应里返回一个新的访问令牌,
+        调用方直接替换即可,不需要重新登录。
         """
         old_password = str(payload.get("old_password", ""))
         new_password = str(payload.get("new_password", ""))
@@ -774,15 +806,39 @@ def create_auth_router():
         if not user_store.update_password(user.username, new_password):
             raise HTTPException(status_code=404, detail="用户不存在")
 
-        return {"success": True, "message": "口令已更新"}
+        # 改密已经把 token_version 递增，手上这个令牌此刻就失效了。
+        # 旧实现只回 {"success": true}：前端弹个"口令已更新"，下一次请求立刻 401，
+        # 用户以为改密把账号搞坏了。这里直接换发新令牌。
+        refreshed = user_store.get_user(user.username)
+        token, expires_in = JWTManager.create_access_token(
+            user.username,
+            user.role,
+            refreshed.token_version if refreshed else 0,
+        )
+
+        return {
+            "success": True,
+            "message": "口令已更新",
+            "access_token": token,
+            "token_type": "bearer",
+            "expires_in": expires_in,
+        }
 
     @router.post("/refresh")
     async def refresh_token(
         user: TokenData = Depends(require_auth)  # noqa: B008
     ):
+        """刷新访问令牌。
+
+        刷新只能在"首次登录后的 JWT_REFRESH_TOKEN_EXPIRE_DAYS 天内"进行。
+        旧实现每次刷新都无条件签发一个新的 60 分钟令牌，且不看 iat——
+        于是只要持有者在过期前不停刷新，一个被盗的令牌可以永久有效，
+        `JWT_REFRESH_TOKEN_EXPIRE_DAYS` 这个常量从来没被用过。
         """
-        刷新访问令牌
-        """
+        max_lifetime = JWT_REFRESH_TOKEN_EXPIRE_DAYS * 86400
+        if max_lifetime > 0 and int(time.time()) - user.iat > max_lifetime:
+            raise UnauthorizedError(message="登录已超过最长有效期，请重新登录")
+
         current = user_store.get_user(user.username)
         token, expires_in = JWTManager.create_access_token(
             user.username, user.role, current.token_version if current else 0

@@ -95,10 +95,10 @@ def test_qdrant_client_uses_configured_url(monkeypatch):
     seen = []
     monkeypatch.setitem(sys.modules, "qdrant_client", _install_fake_qdrant_client(seen))
     import config
-    monkeypatch.setattr(config, "QDRANT_URL", "http://qdrant.internal:6333")
+    monkeypatch.setattr(config, "QDRANT_URL", "http://qdrant.example.net:6333")
 
     model_cache.get_qdrant_client()
-    assert seen == [{"url": "http://qdrant.internal:6333"}]
+    assert seen == [{"url": "http://qdrant.example.net:6333"}]
 
 
 def test_qdrant_client_is_singleton(monkeypatch):
