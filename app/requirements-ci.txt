@@ -33,6 +33,10 @@ ollama==0.6.1
 pypdf==7.3.1
 
 # ---- 仅测试与静态检查需要 ----
+# pyyaml 是 tools/check_workflow_concurrency.py 的解析依赖。它本来会随
+# uvicorn[standard] 的 extra 进来，但让一条硬门禁吊在上游 extra 上不稳：
+# 上游哪天去掉 [standard] 里的 pyyaml，这个检查就会以退出码 2 静默失效。
+pyyaml==6.0.4
 pytest==9.2.0
 pytest-cov==7.1.0
 ruff==0.17.7

@@ -10,11 +10,17 @@ on:
 permissions:
   contents: read
 
-# 同一分支只保留最新一次校验：文档检查结果对旧提交没有意义，
-# 新提交进来就取消旧的，省 runner 也省等待。
+# 并发策略：master 上不取消，PR 上取消。
+# 曾经这里是"同分支只留最新一次"，结果 2026-12-14 把 master 上 56bf510 的
+# 校验运行直接取消了——那天到底是"没验过"还是"验了没过"，事后没人答得出来。
 concurrency:
-  group: docs-validate-${{ github.ref }}
-  cancel-in-progress: true
+  # master 上每次推送必须留下一条独立跑完的验证记录，因此 group 里带 run_id：
+  # 每个 run 独占一个组，谁也不会取代谁。PR 上仍然共享组并取消旧 run，
+  # 那边的目的是快速反馈，不是留档。
+  # 注意：只把 cancel-in-progress 改成 false 是不够的——GitHub 的并发队列
+  # 只有 1 个 pending 位，连续三次推送时第二个 pending 仍会被第三个挤掉。
+  group: docs-validate-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   validate:

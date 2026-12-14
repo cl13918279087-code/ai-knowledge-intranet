@@ -33,6 +33,10 @@ CI_ONLY_ALLOWED = {
     "ruff",
     "mypy",
     "pypdf",
+    # 门禁工具 tools/check_workflow_concurrency.py 的 YAML 解析依赖。
+    # 发布清单不直接依赖它（运行期由 uvicorn[standard] 带入），
+    # 但硬门禁不能吊在别人的 extra 上。
+    "pyyaml",
 }
 
 _LINE_RE = re.compile(r"^\s*([A-Za-z0-9_.\-]+)\s*(?:\[[^\]]*\])?\s*(==|>=|<=|~=|>|<)?\s*([^\s#;]*)?")
