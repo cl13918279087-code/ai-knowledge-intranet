@@ -528,7 +528,8 @@ class PPTRenderer:
 
         os.makedirs(output_dir, exist_ok=True)
         safe = "".join(c for c in title if c.isalnum() or c in " _-").strip()[:30]
-        filename = f"{safe}_{datetime.now().strftime('%H%M%S')}.pptx"
+        # 同上：秒级时间戳会让同秒的两次生成互相覆盖
+        filename = f"{safe}_{datetime.now().strftime('%H%M%S_%f')}.pptx"
         filepath = os.path.join(output_dir, filename)
         prs.save(filepath)
         return filepath

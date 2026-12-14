@@ -166,7 +166,8 @@ class InfographicRenderer:
         os.makedirs(out_dir, exist_ok=True)
         safe = "".join(c for c in topic if c.isalnum() or c in " _-").strip()[:20]
         safe = safe or "infographic"
-        filename = f"info_{safe}_{datetime.now().strftime('%H%M%S')}.png"
+        # 秒级时间戳下，同一秒内两次生成会写进同一个文件，前一张被静默覆盖
+        filename = f"info_{safe}_{datetime.now().strftime('%H%M%S_%f')}.png"
         filepath = os.path.join(out_dir, filename)
         with open(filepath, "wb") as f:
             f.write(buf.read())

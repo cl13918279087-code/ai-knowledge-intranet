@@ -52,12 +52,27 @@ def test_parse_owner():
     assert parse_owner("__weird.pdf") is None
 
 
-def test_owned_name_is_idempotent():
+def test_owned_name_is_idempotent_for_the_same_owner():
+    """同一属主重复加前缀必须幂等（adopt 可能被调用两次）。"""
     from artifacts import owned_name
 
     once = owned_name("tts_120000.mp3", "alice")
     assert once == "alice__tts_120000.mp3"
-    assert owned_name(once, "bob") == once
+    assert owned_name(once, "alice") == once
+
+
+def test_owned_name_does_not_let_another_owner_inherit_a_file():
+    """旧实现跨属主也原样返回，等于"谁先写前缀谁拥有"——换属主必须重挂。
+
+    bob 拿到一个名为 alice__tts.mp3 的文件时，结果必须归属 bob，
+    否则 bob 只是传个名字就能把文件挂到 alice 名下。
+    """
+    from artifacts import owned_name, parse_owner
+
+    sneak = "alice__tts_120000.mp3"
+    result = owned_name(sneak, "bob")
+    assert parse_owner(result) == "bob"
+    assert "alice__" not in result
 
 
 def test_ownerless_file_is_admin_only(home, monkeypatch):

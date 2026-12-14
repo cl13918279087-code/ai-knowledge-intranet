@@ -27,20 +27,36 @@ def owner_prefix() -> str:
 
 
 def parse_owner(filename: str) -> str | None:
-    """从前缀解析归属；没有前缀返回 None（无主文件）。"""
+    """从前缀解析归属；没有前缀返回 None（无主文件）。
+
+    前缀本身也要做形状校验：``..__x.pdf``、``a/b__x.pdf`` 这类"看着像前缀"
+    的名字不能当归属用，否则一个纯字符串就能冒充任意用户。
+    """
     name = os.path.basename(filename)
     if OWNER_SEP not in name:
         return None
     prefix = name.split(OWNER_SEP, 1)[0]
-    return prefix or None
+    if not prefix or prefix in (".", ".."):
+        return None
+    if "/" in prefix or "\\" in prefix:
+        return None
+    return prefix
 
 
 def owned_name(name: str, owner: str | None = None) -> str:
-    """给文件名加归属前缀。已带前缀则原样返回，避免重复叠加。"""
+    """给文件名加归属前缀。
+
+    原实现"只要名字里已经有 ``__`` 就原样返回"，等于把归属判定交给了调用方
+    传进来的字符串：任何一条把用户可控文件名递进来的路径，都能用它冒充别人
+    （``admin__报表.pdf``）。现在只有"已存在的前缀恰好就是当前属主"才原样返回
+    （保证 ``adopt`` 幂等），其余情况一律先把文件名自身里的分隔符压平再拼前缀，
+    让第一次出现的前缀永远是写入方自己。
+    """
+    owner = owner or owner_prefix()
     base = os.path.basename(name)
-    if OWNER_SEP in base and base.split(OWNER_SEP, 1)[0]:
+    if parse_owner(base) == owner:
         return base
-    return f"{owner or owner_prefix()}{OWNER_SEP}{base}"
+    return f"{owner}{OWNER_SEP}{base.replace(OWNER_SEP, '_')}"
 
 
 def owned_path(directory: Path | str, name: str, owner: str | None = None) -> Path:

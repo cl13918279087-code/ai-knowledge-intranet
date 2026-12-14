@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from config import LLM_MODEL, TTS_OUTPUT_DIR
+from config import LLM_MODEL, TTS_OUTPUT_DIR, GENERATED_FILES_DIR
 from artifacts import owned_name, adopt
 from schemas import (
     PPTGenerateRequest, InfographicGenerateRequest, TTSGenerateRequest,
@@ -117,16 +117,20 @@ def _run_ppt(task_id: str, request: PPTGenerateRequest) -> None:
 
             filepath = generate_pptx(
                 topic=title, sections=sections,
-                sources=sources, output_dir=request.output_dir,
+                sources=sources, output_dir=_confined_output_dir(request.output_dir),
                 theme=request.theme,
             )
+            # 生成器不知道"谁在生成"，落盘后补上归属前缀；
+            # 没有前缀的文件按无主处理，只有管理员能下载——用户会拿到 403。
+            filepath = str(adopt(filepath))
 
         elif llm_text:
             filepath = generate_pptx(
                 topic=request.topic, llm_text=llm_text,
-                sources=sources, output_dir=request.output_dir,
+                sources=sources, output_dir=_confined_output_dir(request.output_dir),
                 theme=request.theme,
             )
+            filepath = str(adopt(filepath))
         else:
             task_update(task_id, "error", "请提供 query 或 llm_text")
             return
@@ -143,6 +147,28 @@ def _run_ppt(task_id: str, request: PPTGenerateRequest) -> None:
 
 
 # ── PPT ────────────────────────────────────────────────────────────────
+def _confined_output_dir(requested: str | None) -> str:
+    """把请求里的 ``output_dir`` 收敛到生成目录之内。
+
+    `PPTGenerateRequest.output_dir` 是请求体字段，默认 ``/tmp``，一路透传到
+    ``prs.save(os.path.join(output_dir, filename))`` 并先 `os.makedirs`：
+    任何已认证用户都能让服务在任意可写目录落一个 pptx（``/etc/cron.d``、
+    ``~/Library/LaunchAgents``、应用静态目录……）。这里只接受生成目录及其子目录，
+    其它一律回落到生成根目录，PPT 也才真的能被 `/api/download` 找到。
+    """
+    root = Path(GENERATED_FILES_DIR).resolve()
+    if requested:
+        try:
+            cand = Path(requested).expanduser().resolve()
+        # NUL 字节之类非法路径在 resolve() 里抛的是 ValueError，不是 OSError；
+        # 漏掉它等于请求体一个字符就能让后台生成任务整段崩掉。
+        except (OSError, RuntimeError, ValueError):
+            cand = None
+        if cand is not None and (cand == root or root in cand.parents):
+            return str(cand)
+    return str(root)
+
+
 @router.post("/api/generate/ppt", name="生成PPT")
 def generate_ppt(request: PPTGenerateRequest, bg: BackgroundTasks):
     """提交 PPT 生成任务，立即返回 task_id"""
@@ -258,18 +284,21 @@ def _run_infographic(task_id: str, request: InfographicGenerateRequest) -> None:
                     right_items=data.get("right_items", []),
                     conclusion=data.get("conclusion", "")
                 )
+                filepath = str(adopt(filepath))
             else:
                 sections = data
                 filepath = generate_infographic(
                     topic=request.topic, layout=request.layout,
                     style=request.style, sections=sections
                 )
+                filepath = str(adopt(filepath))
 
         elif llm_text:
             filepath = generate_infographic(
                 topic=request.topic, layout=request.layout,
                 style=request.style, llm_text=llm_text
             )
+            filepath = str(adopt(filepath))
         else:
             task_update(task_id, "error", "请提供 query 或 llm_text")
             return

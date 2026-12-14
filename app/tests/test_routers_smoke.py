@@ -1495,7 +1495,9 @@ def test_run_infographic_llm_text_path_renders(docs_client, monkeypatch, tmp_pat
 
     state = _task_state(task_id)
     assert state["status"] == "ok", state
-    assert state["result"]["filename"] == "info.png"
+    # 生成物必须带归属前缀：无请求上下文时是 system，
+    # 无前缀的文件会被当成"无主"，只有管理员能下载。
+    assert state["result"]["filename"] == "system__info.png"
     assert captured["llm_text"] == "一段现成文案"
     assert captured["layout"] == "stats" or captured["layout"]
 
