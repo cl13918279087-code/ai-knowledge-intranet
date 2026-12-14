@@ -304,8 +304,17 @@ async def lifespan(app: FastAPI):
     # 同步预热 Embedding 模型（首次加载需 60-90s，之后秒级）
     logger.info("⏳ 正在预热 Embedding 模型（首次需 60-90s）...")
     from model_cache import preload
-    preload()
-    logger.info("✅ Embedding 模型预热完成")
+    # 预热失败不能让整个进程起不来：模型缺失、路径配错、磁盘满都会抛异常，
+    # 而这一步挂掉意味着连 /api/health 都没有，监控直接判全站宕机、
+    # 运维也拿不到任何可用信息。降级为"服务可启动、检索类接口按需报错"。
+    try:
+        preload()
+        logger.info("✅ Embedding 模型预热完成")
+    except Exception as exc:  # noqa: BLE001 - 启动阶段必须兜住所有异常
+        logger.error(
+            "⚠️ Embedding 模型预热失败，服务以降级模式启动（检索/问答不可用）：%s: %s",
+            type(exc).__name__, exc,
+        )
 
     yield  # 服务器运行中...
     logger.info("服务器关闭")
