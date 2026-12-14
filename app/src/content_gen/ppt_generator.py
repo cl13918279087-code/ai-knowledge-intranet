@@ -4,6 +4,7 @@ PPT Generator v2.0 - Professional multi-theme, multi-layout PPTX generator
 import os, re
 from typing import List, Dict
 from datetime import datetime
+from artifacts import unique_stamp
 
 
 # ══════════════════════════════════════════════════════════════
@@ -529,7 +530,7 @@ class PPTRenderer:
         os.makedirs(output_dir, exist_ok=True)
         safe = "".join(c for c in title if c.isalnum() or c in " _-").strip()[:30]
         # 同上：秒级时间戳会让同秒的两次生成互相覆盖
-        filename = f"{safe}_{datetime.now().strftime('%H%M%S_%f')}.pptx"
+        filename = f"{safe}_{unique_stamp()}.pptx"
         filepath = os.path.join(output_dir, filename)
         prs.save(filepath)
         return filepath

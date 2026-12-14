@@ -5,7 +5,6 @@ GET  /api/generate/task/{task_id}  ← 异步任务状态查询
 """
 from fastapi import APIRouter, BackgroundTasks
 from fastapi.responses import JSONResponse
-from datetime import datetime
 import os, re, json as _json, uuid
 
 import sys
@@ -13,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import LLM_MODEL, TTS_OUTPUT_DIR, GENERATED_FILES_DIR
-from artifacts import owned_name, adopt
+from artifacts import adopt, owned_name, unique_stamp
 from schemas import (
     PPTGenerateRequest, InfographicGenerateRequest, TTSGenerateRequest,
     ollama_generate, task_put, task_update, task_get,
@@ -333,7 +332,7 @@ def _run_tts(task_id: str, request: TTSGenerateRequest) -> None:
         )
 
         os.makedirs(str(TTS_OUTPUT_DIR), exist_ok=True)
-        ts = datetime.now().strftime('%H%M%S')
+        ts = unique_stamp()
 
         if request.mode == "dialogue":
             script = request.script

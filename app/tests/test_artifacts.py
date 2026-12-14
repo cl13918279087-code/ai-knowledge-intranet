@@ -82,9 +82,18 @@ def test_parse_owner_rejects_dot_prefixes():
     assert A.parse_owner(".__x.pdf") is None
 
 
-def test_parse_owner_rejects_separator_in_prefix():
-    # basename 之后残留的反斜杠前缀不能当用户名
-    assert A.parse_owner("a\\b__x.pdf") is None
+def test_parse_owner_treats_both_separators_as_directories():
+    # 旧实现用 os.path.basename：Windows 把 "a\\b__x.pdf" 截成 "b__x.pdf"、
+    # POSIX 原样保留再因为前缀含反斜杠被拒——同一份文件两端解析出不同属主。
+    # 现在两种分隔符一律当目录分隔符，结果是确定的。
+    assert A.parse_owner("a\\b__x.pdf") == "b"
+    assert A.parse_owner("a/b__x.pdf") == "b"
+
+
+def test_parse_owner_never_returns_a_separator_in_prefix():
+    for name in ("a\\b__x.pdf", "a/b__x.pdf", "/tmp/alice__x.pdf", "..\\..__x.pdf"):
+        owner = A.parse_owner(name)
+        assert owner is None or ("/" not in owner and "\\" not in owner), name
 
 
 # ---------- owned_name ----------
@@ -202,3 +211,17 @@ def test_confined_output_dir_handles_broken_path(monkeypatch, tmp_path):
 
     monkeypatch.setattr(R, "GENERATED_FILES_DIR", tmp_path)
     assert R._confined_output_dir("a\x00b") == str(tmp_path.resolve())
+
+
+# ---------- unique_stamp ----------
+
+def test_unique_stamp_does_not_repeat_within_one_tick():
+    """Windows 时钟粒度约 15.6ms，微秒字段会重复，连续两次生成会互相覆盖。"""
+    stamps = [A.unique_stamp() for _ in range(500)]
+    assert len(set(stamps)) == len(stamps)
+
+
+def test_unique_stamp_keeps_readable_time_prefix():
+    import re
+
+    assert re.fullmatch(r"\d{6}_[0-9a-f]{8}", A.unique_stamp())

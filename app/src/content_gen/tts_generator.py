@@ -17,7 +17,7 @@ import shutil
 import subprocess
 import tempfile
 import edge_tts
-from datetime import datetime
+from artifacts import unique_stamp
 from pathlib import Path
 from typing import List, Dict, Tuple
 
@@ -358,7 +358,7 @@ class TTSRenderer:
             os.makedirs(TTS_DIR, exist_ok=True)
             # 秒级时间戳会让同一秒内的两次合写进同一个文件（后一个覆盖前一个），
              # 用户拿到的第一条音频变成第二条内容。
-            safe = f"tts_{datetime.now().strftime('%H%M%S_%f')}.mp3"
+            safe = f"tts_{unique_stamp()}.mp3"
             output_path = os.path.join(TTS_DIR, safe)
 
         # 清洗文本
@@ -410,7 +410,7 @@ class TTSRenderer:
         """
         if output_path is None:
             os.makedirs(TTS_DIR, exist_ok=True)
-            output_path = f"{TTS_DIR}/podcast_{datetime.now().strftime('%H%M%S_%f')}.mp3"
+            output_path = f"{TTS_DIR}/podcast_{unique_stamp()}.mp3"
 
         # 不许原地改调用方传进来的 script：`synthesize_dialogue_to_bytes` 之后
         # 调用方再拿 script 去生成字幕/日志，看到的是被清洗过的文本，
@@ -862,7 +862,7 @@ def generate_tts(text: str = None, script: List[Dict] = None,
     """
     os.makedirs(output_dir, exist_ok=True)
     renderer = TTSRenderer(voice=voice)
-    ts = datetime.now().strftime('%H%M%S_%f')
+    ts = unique_stamp()
 
     if mode == "dialogue" and script:
         mp3_name = f"podcast_{ts}.mp3"

@@ -12,6 +12,7 @@ import io
 import textwrap
 from typing import List, Dict, Tuple
 from datetime import datetime
+from artifacts import unique_stamp
 
 import config
 INFO_DIR = str(config.GENERATED_FILES_DIR / "infographics")
@@ -167,7 +168,7 @@ class InfographicRenderer:
         safe = "".join(c for c in topic if c.isalnum() or c in " _-").strip()[:20]
         safe = safe or "infographic"
         # 秒级时间戳下，同一秒内两次生成会写进同一个文件，前一张被静默覆盖
-        filename = f"info_{safe}_{datetime.now().strftime('%H%M%S_%f')}.png"
+        filename = f"info_{safe}_{unique_stamp()}.png"
         filepath = os.path.join(out_dir, filename)
         with open(filepath, "wb") as f:
             f.write(buf.read())
