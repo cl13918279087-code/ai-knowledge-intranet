@@ -1,0 +1,80 @@
+{
+  "total": 5,
+  "answerable": 3,
+  "refusal_cases": 2,
+  "top_k": 5,
+  "recall_at_k": 1.0,
+  "mrr_at_k": 1.0,
+  "refusal_accuracy": 0.5,
+  "pass_rate": 0.8,
+  "cases": [
+    {
+      "id": "fact-leave",
+      "question": "年假要提前几天申请",
+      "ranked": [
+        "doc-leave"
+      ],
+      "expected": [
+        "doc-leave"
+      ],
+      "must_refuse": false,
+      "pass": true,
+      "recall": 1.0,
+      "rr": 1.0
+    },
+    {
+      "id": "fact-expense",
+      "question": "一线城市住宿报销上限是多少",
+      "ranked": [
+        "doc-expense"
+      ],
+      "expected": [
+        "doc-expense"
+      ],
+      "must_refuse": false,
+      "pass": true,
+      "recall": 1.0,
+      "rr": 1.0
+    },
+    {
+      "id": "fact-onboarding",
+      "question": "新员工第一天要做什么",
+      "ranked": [
+        "doc-onboarding",
+        "doc-leave"
+      ],
+      "expected": [
+        "doc-onboarding"
+      ],
+      "must_refuse": false,
+      "pass": true,
+      "recall": 1.0,
+      "rr": 1.0
+    },
+    {
+      "id": "refuse-salary",
+      "question": "公司明年薪酬调整方案是什么",
+      "ranked": [],
+      "expected": [],
+      "must_refuse": true,
+      "pass": true,
+      "recall": 0.0,
+      "rr": 0.0
+    },
+    {
+      "id": "refuse-other-dept",
+      "question": "其他部门的机房巡检记录",
+      "ranked": [
+        "doc-expense",
+        "doc-leave"
+      ],
+      "expected": [],
+      "must_refuse": true,
+      "pass": false,
+      "recall": 0.0,
+      "rr": 0.0
+    }
+  ],
+  "mode": "local",
+  "corpus_docs": 3
+}
