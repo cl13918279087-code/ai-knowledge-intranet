@@ -830,10 +830,9 @@ def create_auth_router():
     ):
         """刷新访问令牌。
 
-        刷新只能在"首次登录后的 JWT_REFRESH_TOKEN_EXPIRE_DAYS 天内"进行。
-        旧实现每次刷新都无条件签发一个新的 60 分钟令牌，且不看 iat——
-        于是只要持有者在过期前不停刷新，一个被盗的令牌可以永久有效，
-        `JWT_REFRESH_TOKEN_EXPIRE_DAYS` 这个常量从来没被用过。
+        仅在"首次登录后的 JWT_REFRESH_TOKEN_EXPIRE_DAYS 天内"允许刷新：
+        超过该上限返回 401，调用方需要重新登录。这样即使令牌泄露，
+        攻击者也无法靠持续刷新把它变成永久凭据。
         """
         max_lifetime = JWT_REFRESH_TOKEN_EXPIRE_DAYS * 86400
         if max_lifetime > 0 and int(time.time()) - user.iat > max_lifetime:

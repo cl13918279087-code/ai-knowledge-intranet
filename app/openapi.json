@@ -1122,7 +1122,7 @@
   "paths": {
     "/api/auth/change-password": {
       "post": {
-        "description": "修改本人口令。\n\n必须校验旧口令,避免令牌泄露后直接改密劫持账号;新口令最短 12 位并\n拒绝与旧口令相同。改密后旧令牌仍有效直至过期(无状态 JWT 的固有代价),\n如需即时失效需引入令牌版本号,已记入待办。",
+        "description": "修改本人口令。\n\n必须校验旧口令,避免令牌泄露后直接改密劫持账号;新口令最短 12 位并\n拒绝与旧口令相同。改密会递增 ``User.token_version``,所有已签发令牌\n(包括本次请求携带的那个)立即失效,因此响应里返回一个新的访问令牌,\n调用方直接替换即可,不需要重新登录。",
         "operationId": "change_password_api_auth_change_password_post",
         "requestBody": {
           "content": {
@@ -1235,7 +1235,7 @@
     },
     "/api/auth/refresh": {
       "post": {
-        "description": "刷新访问令牌",
+        "description": "刷新访问令牌。\n\n仅在\"首次登录后的 JWT_REFRESH_TOKEN_EXPIRE_DAYS 天内\"允许刷新：\n超过该上限返回 401，调用方需要重新登录。这样即使令牌泄露，\n攻击者也无法靠持续刷新把它变成永久凭据。",
         "operationId": "refresh_token_api_auth_refresh_post",
         "responses": {
           "200": {
