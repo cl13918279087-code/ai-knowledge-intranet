@@ -10,7 +10,10 @@ on:
       - "app/requirements.lock"
       - "app/requirements.txt"
   schedule:
-    - cron: "0 3 * * 1"
+    # 2026-12-15 起临时改为每日：第 44 项的传递依赖观察期到 2026-12-26 截止，
+    # 每周一一次的话 14 天只有 2 个样本，证明不了"这两周一直是 0"。
+    # 临时措施，观察期结束（2026-12-26）后改回 "0 3 * * 1"。
+    - cron: "0 3 * * *"
   workflow_dispatch:
 
 jobs:

@@ -10,11 +10,16 @@
 2. 全局只设一个棘轮下限，防止整体倒退；门槛只允许往上调。
 
 用法：
-    python tools/check_coverage.py [coverage.json]
-退出码 0 = 全部达标，1 = 有模块低于阈值。
+    python tools/check_coverage.py [--require] [coverage.json]
+退出码 0 = 全部达标，1 = 有模块低于阈值，2 = 输入缺失（仅 `--require` 下判失败）。
+
+关于 `--require`：本地没跑过 pytest 时手上没有 coverage.json，跳过是合理的；
+但 CI 里 coverage.json 必须存在——它不存在说明上游步骤坏了，此时静默返回 0
+等于把门禁自己关掉了。CI 必须传 `--require`。
 """
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -22,19 +27,66 @@ from pathlib import Path
 APP_DIR = Path(__file__).resolve().parents[1]
 
 # 模块 -> 最低覆盖率（百分点）。只允许上调，下调需要在评审中说明理由。
+#
+# 2026-12-15 起门槛覆盖全部模块：原来只管 8 个模块，其余 25 个模块覆盖率掉到 0
+# 门禁也不会响。既然实测覆盖率六个平台完全一致（79%），就没理由只盯着其中几个。
+# 取值 = CI 实测最小值 - 1 个点，留一点余量给平台差异。
 MODULE_THRESHOLDS = {
-    "src/security_policy.py": 90.0,
-    "src/security.py": 80.0,
-    "src/task_pool.py": 90.0,
-    "src/paths.py": 90.0,
-    "src/config.py": 90.0,
-    "src/auth.py": 65.0,
-    "src/errors.py": 70.0,
-    "src/artifacts.py": 50.0,
+    "src/acl.py": 98,
+    "src/api_server.py": 80,
+    "src/artifacts.py": 95,
+    "src/auth.py": 78,
+    "src/channels/wecom_callback.py": 52,
+    "src/config.py": 98,
+    "src/content_gen/__init__.py": 98,
+    "src/content_gen/infographic_generator.py": 92,
+    "src/content_gen/ppt_generator.py": 75,
+    "src/content_gen/tts_generator.py": 58,
+    "src/errors.py": 73,
+    "src/hit_normalizer.py": 98,
+    "src/middleware.py": 96,
+    "src/model_cache.py": 98,
+    "src/paths.py": 92,
+    "src/routers/__init__.py": 98,
+    "src/routers/batch_upload.py": 83,
+    "src/routers/chat.py": 69,
+    "src/routers/documents.py": 79,
+    "src/routers/generate.py": 72,
+    "src/routers/search.py": 82,
+    "src/routers/summarize.py": 70,
+    "src/routers/synthesize.py": 82,
+    "src/routers/system.py": 87,
+    "src/schemas.py": 84,
+    "src/security.py": 86,
+    "src/security_policy.py": 95,
+    "src/services/__init__.py": 98,
+    "src/services/content_gen.py": 96,
+    "src/services/document.py": 98,
+    "src/services/retrieval.py": 93,
+    "src/task_pool.py": 95,
+    "src/vectorizer.py": 86,
 }
 
-#: 全局棘轮：当前实测约 32%，先卡 30%，随测试补齐逐步上调。
-GLOBAL_FLOOR = 30.0
+#: 全局棘轮下限。2026-12-15 起从 30 抬到 75——实测 79.3，六平台一致，
+#: 门槛留在 30 等于没有门槛。
+GLOBAL_FLOOR = 75.0
+
+#: 棘轮基线：门槛只许上调，不许下调。下调必须同时改这里并写明理由，
+#: 改动本身会出现在 diff 里，由评审拦；门禁运行时会再核一遍，
+#: 避免"改小门槛"这种事只靠自觉。
+FLOOR_BASELINE = {
+    "src/security_policy.py": 90,
+    "src/security.py": 80,
+    "src/task_pool.py": 90,
+    "src/paths.py": 90,
+    "src/config.py": 90,
+    "src/auth.py": 65,
+    "src/errors.py": 70,
+    "src/artifacts.py": 50,
+}
+
+#: 全局下限的棘轮基线。
+GLOBAL_FLOOR_BASELINE = 30.0
 
 
 
@@ -60,11 +112,37 @@ def load(path: Path) -> dict:
     }
 
 
-def main() -> int:
-    target = Path(sys.argv[1]) if len(sys.argv) > 1 else APP_DIR / "coverage.json"
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="覆盖率门槛检查")
+    parser.add_argument("target", nargs="?", default=str(APP_DIR / "coverage.json"),
+                        help="coverage.json 路径")
+    parser.add_argument("--require", action="store_true",
+                        help="输入文件缺失时判失败（CI 用），默认跳过")
+    args = parser.parse_args(argv)
+
+    target = Path(args.target)
     if not target.exists():
+        if args.require:
+            print(f"FAIL: 找不到 {target}（CI 要求覆盖率报告存在；"
+                  "先跑 pytest --cov=src --cov-report=json）")
+            return 2
         print(f"SKIP: 找不到 {target}（先跑 pytest --cov=src --cov-report=json)")
         return 0
+
+    ratchet = []
+    for module, base in FLOOR_BASELINE.items():
+        current = MODULE_THRESHOLDS.get(module)
+        if current is None:
+            ratchet.append(f"{module} 门槛被删除（基线 {base}）")
+        elif current < base:
+            ratchet.append(f"{module} 门槛 {current}% 低于基线 {base}%")
+    if GLOBAL_FLOOR < GLOBAL_FLOOR_BASELINE:
+        ratchet.append(f"全局门槛 {GLOBAL_FLOOR}% 低于基线 {GLOBAL_FLOOR_BASELINE}%")
+    if ratchet:
+        print("FAIL: 覆盖率门槛被下调，棘轮只允许上调：")
+        for line in ratchet:
+            print("  " + line)
+        return 1
 
     data = load(target)
     failures = []
@@ -95,4 +173,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     _utf8_stdout()
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

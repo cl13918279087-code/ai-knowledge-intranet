@@ -7,10 +7,14 @@
    要求同一片段中出现 escHtml( / safeUrl( / textContent。
 3. 纯字符串字面量赋值（静态骨架）不算问题。
 
-退出码 0 = 通过，1 = 发现可疑拼接。
+退出码 0 = 通过，1 = 发现可疑拼接，2 = 输入缺失（仅 `--require` 下判失败）。
+
+关于 `--require`：前端文件不存在时静默通过，等于 XSS 门禁自己消失了。
+CI 必须传 `--require`；本地可用 `--target` 指定别的文件。
 """
 from __future__ import annotations
 
+import argparse
 import re
 import sys
 from pathlib import Path
@@ -67,20 +71,30 @@ def scan(path: Path) -> list[tuple[int, str]]:
     return findings
 
 
-def main() -> int:
-    if not TARGET.exists():
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="前端 XSS 静态检查")
+    parser.add_argument("--target", default=str(TARGET), help="待扫描的前端文件")
+    parser.add_argument("--require", action="store_true",
+                        help="目标文件缺失时判失败（CI 用），默认跳过")
+    args = parser.parse_args(argv)
+
+    target = Path(args.target)
+    if not target.exists():
+        if args.require:
+            print(f"FAIL: {target} 不存在（CI 要求前端文件存在，否则 XSS 扫描形同虚设）")
+            return 2
         print(f"SKIP: {TARGET} 不存在")
         return 0
-    findings = scan(TARGET)
+    findings = scan(target)
     if not findings:
-        print(f"OK: {TARGET.name} 未发现未转义的 innerHTML 拼接")
+        print(f"OK: {target.name} 未发现未转义的 innerHTML 拼接")
         return 0
-    print(f"FAIL: {TARGET.name} 发现 {len(findings)} 处未转义的 innerHTML 拼接")
+    print(f"FAIL: {target.name} 发现 {len(findings)} 处未转义的 innerHTML 拼接")
     for lineno, text in findings:
-        print(f"  {TARGET.name}:{lineno}: {text}")
+        print(f"  {target.name}:{lineno}: {text}")
     return 1
 
 
 if __name__ == "__main__":
     _utf8_stdout()
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

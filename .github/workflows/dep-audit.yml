@@ -20,7 +20,9 @@ on:
       - "app/requirements.txt"
       - "app/.audit-allowlist.json"
   schedule:
-    - cron: "0 4 * * 1"
+    # 2026-12-15 起临时改为每日，与 lockverify 同频（观察期到 2026-12-26）。
+    # 观察期结束后改回 "0 4 * * 1"。
+    - cron: "0 4 * * *"
   workflow_dispatch:
 
 permissions:
