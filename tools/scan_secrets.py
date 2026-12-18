@@ -106,6 +106,7 @@ def tree_scan(entries, repo: Path | None = None, allowlist: Path | None = None) 
     files = subprocess.run(
         ["git", "-C", str(repo), "ls-files"],
         capture_output=True, text=True, check=True,
+        encoding="utf-8", errors="replace",
     ).stdout.split()
     hits = []
     for rel in files:
@@ -127,10 +128,16 @@ def history_scan(entries, repo: Path | None = None, allowlist: Path | None = Non
     """逐提交扫新增行。只看 `+` 行，避免同一行被反复计入。"""
     repo = repo or REPO
     allowlist = allowlist or ALLOWLIST
+    # git 的输出恒为 UTF-8，不能交给 locale 编码解码：Windows  runner 默认 cp1252，
+    # 历史里只要有一行中文就会 UnicodeDecodeError，工具直接崩在解码阶段——
+    # 而崩在解码阶段和"扫出命中"长得不一样，很容易被当成工具坏了而不是代码有 bug。
     log = subprocess.run(
         ["git", "-C", str(repo), "log", "-p", "--no-color", "--all", "--format=commit %H"],
         capture_output=True, text=True, check=True,
+        encoding="utf-8", errors="replace",
     ).stdout
+    if log is None:  # 极端情况下 stdout 可能是 None，别让它变成 AttributeError
+        log = ""
     hits = []
     commit = "unknown"
     path = "?"

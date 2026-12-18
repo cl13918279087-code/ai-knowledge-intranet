@@ -55,7 +55,8 @@ def extract_text_from_doc(path: Path) -> str:
     try:
         result = subprocess.run(
             ["antiword", str(path)],
-            capture_output=True, text=True, timeout=30
+            capture_output=True, text=True, timeout=30,
+            encoding="utf-8", errors="replace",
         )
         return result.stdout.strip()
     except FileNotFoundError:
