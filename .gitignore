@@ -23,6 +23,10 @@ TOOLS.md
 USER.md
 HEARTBEAT.md
 openclaw-workspace-state.json
+# 第 87 项：原来只忽略根目录那一个文件名，匹配不到 `.openclaw/workspace-state.json`
+# 这条子目录路径（改名 + 换路径，两处规则同时失效），文件因此一直留在公开仓索引里。
+# 按目录整条忽略，以后 agent 工作区产物再换名字也不会漏。
+.openclaw/
 .venv*/
 
 # SBOM 由 CI 生成，不入库（内容随依赖变化，进版本库只会产生噪声 diff）
