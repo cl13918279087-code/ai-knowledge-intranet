@@ -41,6 +41,12 @@ jobs:
         python: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
+        with:
+          # fetch-depth: 0 = 完整历史。默认的浅克隆只有最后一个提交，
+          # 那样"历史敏感信息扫描"其实只看得到最新那次的改动——
+          # 门禁名字比实际覆盖面大，比没有这个门禁更容易让人误判。
+          # 本仓历史很小（几十个提交），完整克隆的代价可以忽略。
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -135,6 +141,7 @@ jobs:
         # 历史里的密钥即使已删除仍能从旧提交取出来用，必须单独扫。
         # 2026-12-15 起进每次 PR：实测全量 `git log -p` 只需 0.7 秒，
         # 没有理由放到每日任务里——放进去就意味着新密钥最长一天没人知道。
+        # 依赖上面 checkout 的 fetch-depth: 0，否则这里只能看到最新一次提交。
         run: python ../tools/scan_secrets.py --history
 
       - name: Frontend XSS scan (unescaped innerHTML)
