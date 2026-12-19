@@ -45,6 +45,15 @@ REQUIRED = [
     "requests",
 ]
 
+#: 检索主链路依赖。缺了它，/api/search、/api/qa 与上传后的向量化全部不可用。
+#: 以前 check 只查上面六个包，缺 sentence-transformers 时仍打印“全部通过”，
+#: 运维拿着绿灯上线，第一个检索请求就报 No module named 'sentence_transformers'。
+#: 自检不能比真实能力更乐观（ADR-007 fail-closed），所以单列一组：
+#: 默认记为警告并改变结论文案，--strict（部署/发布验收用）则直接判失败。
+RETRIEVAL_REQUIRED = [
+    "sentence_transformers",
+]
+
 
 def _python_version_ok() -> bool:
     return sys.version_info >= (3, 10)
@@ -63,7 +72,8 @@ def cmd_init(_: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_check(_: argparse.Namespace) -> int:
+def cmd_check(args: argparse.Namespace) -> int:
+    strict = bool(getattr(args, "strict", False))
     print(f"平台      : {platform.system()} {platform.release()} ({platform.machine()})")
     print(f"Python    : {sys.version.split()[0]} @ {sys.executable}")
     print(f"数据目录  : {paths.home_dir()}")
@@ -83,6 +93,21 @@ def cmd_check(_: argparse.Namespace) -> int:
             print(f"[FAIL] 缺少依赖: {mod}")
             failures += 1
 
+    warnings = 0
+    for mod in RETRIEVAL_REQUIRED:
+        try:
+            __import__(mod)
+            print(f"[ OK ] {mod}")
+        except ImportError:
+            warnings += 1
+            print(f"[WARN] 缺少检索依赖: {mod}")
+            print("       影响: /api/search、/api/qa 与上传后的向量化全部不可用（不是变慢，是直接报错）")
+            print(f"       修复: {sys.executable} -m pip install -r requirements.txt")
+
+    if warnings == 0:
+        model = os.environ.get("EMBEDDING_MODEL", "moka-ai/m3e-base")
+        print(f"[ OK ] 嵌入模型配置: {model}")
+
     # 中文文件名往返测试：验证文件系统编码与权限
     probe = paths.runtime_dir() / paths.safe_filename("中文 测试 a:b?.txt")
     try:
@@ -95,8 +120,18 @@ def cmd_check(_: argparse.Namespace) -> int:
         print(f"[FAIL] 文件系统编码测试失败: {exc}")
         failures += 1
 
-    print("结果      : " + ("全部通过" if failures == 0 else f"{failures} 项未通过"))
-    return 0 if failures == 0 else 1
+    if failures:
+        print(f"结果      : {failures} 项未通过" + (f"（另 {warnings} 项警告）" if warnings else ""))
+        return 1
+    if warnings and strict:
+        print(f"结果      : {warnings} 项警告（--strict 模式视为失败）")
+        return 1
+    if warnings:
+        print(f"结果      : 通过，但 {warnings} 项能力未就绪（检索链路不可用）")
+        print("            → 部署/验收请加 --strict，让缺依赖直接失败而不是给出绿灯")
+        return 0
+    print("结果      : 全部通过")
+    return 0
 
 
 def cmd_serve(_: argparse.Namespace) -> int:
@@ -200,6 +235,9 @@ def main() -> int:
     ):
         p = sub.add_parser(name, help=help_text)
         p.set_defaults(func=fn)
+        if name == "check":
+            p.add_argument("--strict", action="store_true",
+                           help="警告（如检索依赖缺失）视为失败，部署/发布验收用")
     args = parser.parse_args()
     return args.func(args)
 

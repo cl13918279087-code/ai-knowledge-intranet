@@ -71,3 +71,64 @@ def test_chain_continues_across_process_restart(audit_home):
     assert ok, message
     records = [json.loads(ln) for ln in _lines(security.audit_path())]
     assert records[1]["prev_hash"] == records[0]["entry_hash"]
+
+
+def test_switching_audit_path_does_not_break_chain(tmp_path, monkeypatch):
+    """切换到另一个审计文件再切回来，两边都不能断链。
+
+    2026-12-19 实锤缺陷（F2）：链尾只缓存哈希不缓存路径，换文件后把
+    “别的文件”的哈希当本条的前驱，真实日志第 4 行就断链了。
+    """
+    home_a = tmp_path / "a"
+    home_b = tmp_path / "b"
+    monkeypatch.setattr(security, "AUDIT_ENABLED", True)
+    monkeypatch.setattr(security, "_last_hash", None)
+    monkeypatch.setattr(security, "_last_hash_path", None)
+
+    monkeypatch.setenv("AIKB_HOME", str(home_a))
+    security.write_audit({"action": "a1"})
+    security.write_audit({"action": "a2"})
+
+    monkeypatch.setenv("AIKB_HOME", str(home_b))
+    security.write_audit({"action": "b1"})
+
+    monkeypatch.setenv("AIKB_HOME", str(home_a))
+    security.write_audit({"action": "a3"})
+
+    for home in (home_a, home_b):
+        path = home / "logs" / "audit.log"
+        ok, lineno, message = security.verify_audit_chain(path)
+        assert ok, f"{home} 断链于第 {lineno} 行: {message}"
+
+    # B 文件的第一条必须是链锚点，不能指向 A 文件里的哈希
+    b_records = [json.loads(ln) for ln in _lines(home_b / "logs" / "audit.log")]
+    assert b_records[0]["prev_hash"] == ""
+
+    # A 文件切回来后的第四条，必须接自己的第三条
+    a_records = [json.loads(ln) for ln in _lines(home_a / "logs" / "audit.log")]
+    assert len(a_records) == 3
+    assert a_records[2]["prev_hash"] == a_records[1]["entry_hash"]
+
+
+def test_rotation_starts_new_chain_anchor(tmp_path, monkeypatch):
+    """轮转后新文件的第一条是锚点，不能指向已归档的旧文件链尾。"""
+    monkeypatch.setattr(security, "AUDIT_ENABLED", True)
+    monkeypatch.setattr(security, "_last_hash", None)
+    monkeypatch.setattr(security, "_last_hash_path", None)
+    monkeypatch.setenv("AIKB_HOME", str(tmp_path))
+    monkeypatch.setattr(security, "AUDIT_MAX_BYTES", 1)
+
+    security.write_audit({"action": "before-rotate"})
+    security._rotate_if_needed()
+    security.write_audit({"action": "after-rotate"})
+
+    rotated = tmp_path / "logs" / "audit.log.1"
+    fresh = tmp_path / "logs" / "audit.log"
+    assert rotated.exists() and fresh.exists()
+    ok, lineno, message = security.verify_audit_chain(fresh)
+    assert ok, f"新文件断链于第 {lineno} 行: {message}"
+    first = json.loads(_lines(fresh)[0])
+    assert first["prev_hash"] == ""
+    # 归档文件自身也要是完整链
+    ok_old, lineno_old, message_old = security.verify_audit_chain(rotated)
+    assert ok_old, f"归档文件断链于第 {lineno_old} 行: {message_old}"

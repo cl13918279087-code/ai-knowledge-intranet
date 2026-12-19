@@ -66,7 +66,12 @@ def reset_current_principal(token) -> None:
 
 _audit_lock = threading.Lock()
 # 链尾哈希缓存在进程内，避免每写一条都回溯整个文件。
+# ⚠ 缓存必须与它所属的日志路径绑定：audit_path() 每次按 AIKB_HOME 现算，
+# 同一个进程里可能先后写到不同文件（测试切 HOME、轮转、多实例调试）。
+# 只缓存哈希不缓存路径，切换后就会把"别的文件"的链尾当作本文件的前驱，
+# 在真实日志里留下一条永远对不上的 prev_hash（2026-12-19 实锤，见测试报告 F2）。
 _last_hash: Optional[str] = None
+_last_hash_path: Optional[str] = None
 _HASH_FIELD_PREV = "prev_hash"
 _HASH_FIELD_SELF = "entry_hash"
 
@@ -114,15 +119,18 @@ def write_audit(entry: dict) -> None:
 
     Never raises: auditing must not break serving.
     """
-    global _last_hash
+    global _last_hash, _last_hash_path
     if not AUDIT_ENABLED:
         return
     try:
         path = audit_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         with _audit_lock:
-            if _last_hash is None:
+            key = str(path)
+            # 换文件必须重新取链尾，否则缓存里的哈希属于另一个文件。
+            if _last_hash is None or _last_hash_path != key:
                 _last_hash = _tail_hash(path)
+                _last_hash_path = key
             record = dict(entry)
             record[_HASH_FIELD_PREV] = _last_hash
             record[_HASH_FIELD_SELF] = _canonical_hash(record)
@@ -164,10 +172,17 @@ def verify_audit_chain(path: Optional[Path] = None) -> tuple:
 
 
 def _rotate_if_needed() -> None:
+    """轮转：旧文件改名后新文件从头开始，链尾缓存必须一起清掉。"""
+    global _last_hash, _last_hash_path
     try:
         path = audit_path()
         if path.exists() and path.stat().st_size > AUDIT_MAX_BYTES:
             path.replace(path.with_suffix(".log.1"))
+            # 新文件的第一条是链锚点（prev_hash 为空），不能沿用旧文件的链尾，
+            # 否则旧文件被归档后，新文件首条就指向一份查不到的记录。
+            with _audit_lock:
+                _last_hash = None
+                _last_hash_path = None
     except Exception:  # pragma: no cover
         logger.warning("audit rotate failed", exc_info=True)
 
