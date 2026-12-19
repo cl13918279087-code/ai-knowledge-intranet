@@ -2,6 +2,10 @@
 
 现场：环境缺 sentence-transformers 时 check 打印“全部通过”，随后 /api/search
 直接 500。默认行为改为“通过但有 N 项能力未就绪”，--strict 下判失败。
+
+注意：用例必须自己指定依赖清单。CI 用 requirements-ci.txt 安装（故意不含
+uvicorn 的重依赖），真实 REQUIRED 在 CI 环境本来就不全 —— 拿真实清单断言
+会变成“测试依赖 CI 恰好装了什么”，与 cmd_check 的逻辑无关。
 """
 from __future__ import annotations
 
@@ -20,6 +24,8 @@ import manage  # noqa: E402
 @pytest.fixture()
 def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setenv("AIKB_HOME", str(tmp_path))
+    # 只用标准库模块当“已安装依赖”，把用例与 CI 实际装了什么解耦
+    monkeypatch.setattr(manage, "REQUIRED", ["json", "os"])
     return tmp_path
 
 
