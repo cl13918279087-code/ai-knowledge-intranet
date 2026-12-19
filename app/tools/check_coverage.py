@@ -33,6 +33,7 @@ APP_DIR = Path(__file__).resolve().parents[1]
 # 取值 = CI 实测最小值 - 1 个点，留一点余量给平台差异。
 MODULE_THRESHOLDS = {
     "src/acl.py": 98,
+    "src/answer_policy.py": 79,
     "src/api_server.py": 80,
     "src/artifacts.py": 95,
     "src/auth.py": 78,

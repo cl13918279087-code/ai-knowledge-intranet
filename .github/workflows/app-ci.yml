@@ -108,7 +108,7 @@ jobs:
           PYTHONUTF8: "1"
         run: |
           python tools/run_eval.py --cases evals/sample/cases.json --corpus evals/sample/corpus --min-recall 0.8 --min-mrr 0.6 --json eval-result.json
-          python -c "import json; d=json.load(open('eval-result.json',encoding='utf-8')); assert d['answerable']==3 and d['refusal_cases']==2, d"
+          python -c "import json; d=json.load(open('eval-result.json',encoding='utf-8')); assert d['answerable']==3 and d['no_source_cases']==2, d"
 
       - name: Coverage gate
         working-directory: app

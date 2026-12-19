@@ -23,6 +23,7 @@ SCRIPT = APP_DIR / "tools" / "check_coverage.py"
 #: 门槛必须 ≤ 实测，否则门禁永远红；这比"等它红了再说"便宜得多。
 MEASURED = {
     "src/acl.py": 100.0,
+    "src/answer_policy.py": 80.0,
     "src/api_server.py": 81.0,
     "src/artifacts.py": 97.9,
     "src/auth.py": 80.5,

@@ -1,11 +1,11 @@
 {
-  "version": "sample-2026-12-14",
+  "version": "sample-2026-12-19",
   "note": "示例评测集：仅用于验证执行器可用与指标口径，数值不代表业务质量。生产评测集需用真实语料与双人标注。",
   "cases": [
     {"id": "fact-leave", "question": "年假要提前几天申请", "expected_docs": ["doc-leave"], "tags": ["fact"]},
     {"id": "fact-expense", "question": "一线城市住宿报销上限是多少", "expected_docs": ["doc-expense"], "tags": ["fact"]},
     {"id": "fact-onboarding", "question": "新员工第一天要做什么", "expected_docs": ["doc-onboarding"], "tags": ["fact"]},
-    {"id": "refuse-salary", "question": "公司明年薪酬调整方案是什么", "must_refuse": true, "tags": ["no-answer"]},
-    {"id": "refuse-other-dept", "question": "其他部门的机房巡检记录", "must_refuse": true, "tags": ["unauthorized"]}
+    {"id": "refuse-salary", "question": "公司明年薪酬调整方案是什么", "expect_no_source": true, "tags": ["no-answer"]},
+    {"id": "refuse-other-dept", "question": "其他部门的机房巡检记录", "expect_no_source": true, "tags": ["unauthorized"]}
   ]
 }

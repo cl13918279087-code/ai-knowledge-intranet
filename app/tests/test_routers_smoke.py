@@ -483,6 +483,48 @@ def test_qa_stream_emits_sources_tokens_done(client, monkeypatch):
     assert "event: done" in body
 
 
+def test_qa_without_sources_says_not_found(client, monkeypatch):
+    """/api/qa 也必须守"无来源即明说找不到"——它是另一条生成入口。"""
+    import routers.search as search_router
+    from answer_policy import NO_SOURCE_ANSWER
+
+    monkeypatch.setattr(search_router, "hybrid_search", lambda *a, **k: [], raising=False)
+
+    def _boom(*a, **k):
+        raise AssertionError("无来源时不应调用生成模型")
+
+    monkeypatch.setattr(search_router, "ollama_generate", _boom, raising=False)
+    body = client.post("/api/qa", json={"query": "库里没有的问题"}).json()
+    assert body["answer"] == NO_SOURCE_ANSWER
+    assert body["sources"] == []
+    assert body["metadata"]["answer_status"] == "no_source"
+
+
+def test_qa_stream_without_sources_says_not_found(client, monkeypatch):
+    import routers.search as search_router
+    from answer_policy import NO_SOURCE_ANSWER
+
+    monkeypatch.setattr(search_router, "hybrid_search", lambda *a, **k: [], raising=False)
+
+    def _boom(*a, **k):
+        raise AssertionError("无来源时不应启动流式生成")
+
+    monkeypatch.setattr(search_router, "ollama_generate_stream", _boom, raising=False)
+    with client.stream("POST", "/api/qa/stream", json={"query": "库里没有的问题"}) as response:
+        body = "".join(response.iter_text())
+    assert NO_SOURCE_ANSWER in body
+    assert '"answer_status": "no_source"' in body.replace("'", '"')
+
+
+def test_answer_policy_answer_and_flag_are_single_source():
+    """文案只有一处：改答复必须改 answer_policy，不能各路由各写一份。"""
+    import answer_policy
+
+    assert answer_policy.is_no_source_answer(answer_policy.NO_SOURCE_ANSWER)
+    assert not answer_policy.is_no_source_answer("一段正常的回答")
+    assert answer_policy.NO_SOURCE_FLAG == "no_source"
+
+
 def test_chat_stream_emits_events(client, monkeypatch):
     monkeypatch.setattr(chat_router, "ollama_generate_stream", _fake_stream(), raising=False)
     with client.stream("POST", "/api/chat/stream", json={"query": "人工智能"}) as response:
@@ -955,6 +997,57 @@ def test_chat_with_history_replays_previous_messages(client):
     assert body["session_id"] == "sess_hist"
     assert [m["content"] for m in body["history_used"]] == ["上一轮问题", "上一轮回答"]
     assert body["metadata"]["history_turns"] == 1
+
+
+def test_chat_knowledge_only_without_sources_says_not_found(client, monkeypatch):
+    """无来源时必须明说找不到，而不是让模型自由发挥（ADR-009）。
+
+    不做"拒答策略"，但"没有来源照答"就是在编——这条测试钉的是后者。
+    """
+    import routers.chat as chat_router
+    from answer_policy import NO_SOURCE_ANSWER
+
+    monkeypatch.setattr(chat_router, "hybrid_search", lambda *a, **k: [], raising=False)
+
+    def _boom(*a, **k):
+        raise AssertionError("无来源时不应调用生成模型")
+
+    monkeypatch.setattr(chat_router, "ollama_generate", _boom, raising=False)
+    response = client.post(
+        "/api/chat", json={"query": "库里根本没有的问题", "chat_mode": "knowledge_only"}
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["answer"] == NO_SOURCE_ANSWER
+    assert body["sources"] == []
+    assert body["metadata"]["answer_status"] == "no_source"
+
+
+def test_chat_stream_without_sources_says_not_found(client, monkeypatch):
+    """流式入口必须守同一条口径：换个接口不能拿到无据回答。"""
+    import routers.chat as chat_router
+    from answer_policy import NO_SOURCE_ANSWER
+
+    monkeypatch.setattr(chat_router, "hybrid_search", lambda *a, **k: [], raising=False)
+
+    def _boom(*a, **k):
+        raise AssertionError("无来源时不应启动流式生成")
+
+    monkeypatch.setattr(chat_router, "ollama_generate_stream", _boom, raising=False)
+    with client.stream(
+        "POST", "/api/chat/stream", json={"query": "库里根本没有的问题", "chat_mode": "knowledge_only"}
+    ) as response:
+        assert response.status_code == 200
+        body = "".join(response.iter_text())
+    assert "event: session_id" in body
+    assert NO_SOURCE_ANSWER in body
+    assert '"answer_status": "no_source"' in body.replace("'", '"')
+
+
+def test_chat_with_sources_is_marked_answered(client):
+    """有来源时的元数据要能区分，前端才能决定是否显示引用区。"""
+    body = _chat(client, chat_mode="knowledge_only").json()
+    assert body["metadata"]["answer_status"] == "answered"
 
 
 def test_chat_generates_session_id_when_absent(client):

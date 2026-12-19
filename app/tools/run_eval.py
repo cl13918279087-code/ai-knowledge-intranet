@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """评测集回归执行器（仅标准库，三平台可运行）。
 
-用途：把《评测集设计与回归》里的用例真正跑一遍，输出 Recall@K / MRR@K /
-拒答准确率，并按阈值判定退出码，便于接 CI 与验收。
+用途：把《评测集设计与回归》里的用例真正跑一遍，输出 Recall@K / MRR@K，
+并按阈值判定退出码，便于接 CI 与验收。
+
+关于"无来源"：本工具不算"拒答准确率"，也不设拒答门禁。产品口径是
+**检索不到来源时必须明确回答找不到内容，不得凭空生成**（ADR-009）。
+执行器只如实汇报"这类问题里有几条仍然召回到了内容"，供人工判断检索
+是否在硬凑——把它当门禁会逼着团队去调阈值而不是去补语料。
 
 设计取舍：
 1. 默认走**离线关键词通道**（`--mode local`），直接读语料目录建 BM25，
@@ -14,7 +19,7 @@
 
 用例格式（JSON 数组或 {"cases": [...]}）：
     [{"id": "q1", "question": "...", "expected_docs": ["doc-001"],
-      "must_refuse": false, "tags": ["fact"]}]
+      "expect_no_source": false, "tags": ["fact"]}]
 
 用法：
     python tools/run_eval.py --cases evalset.json --corpus ./corpus \
@@ -76,7 +81,10 @@ def load_cases(path: str) -> list[dict[str, Any]]:
                 "id": item.get("id") or "case-%d" % i,
                 "question": item["question"],
                 "expected_docs": [str(d) for d in item.get("expected_docs") or []],
-                "must_refuse": bool(item.get("must_refuse")),
+                # 兼容旧字段名 must_refuse：早期评测集用的是"拒答"说法
+                "expect_no_source": bool(
+                    item.get("expect_no_source", item.get("must_refuse"))
+                ),
                 "tags": item.get("tags") or [],
             }
         )
@@ -173,15 +181,17 @@ def reciprocal_rank(ranked_ids: list[str], expected: Iterable[str]) -> float:
 def evaluate(cases, search, top_k: int) -> dict[str, Any]:
     per_case = []
     recalls, rrs = [], []
-    refused_ok = refused_total = 0
+    no_source_total = no_source_empty = 0
     for case in cases:
         hits = search(case["question"], top_k)
         ranked = [h["id"] for h in hits]
-        if case["must_refuse"]:
-            # 拒答用例的判据是"没有返回任何可信来源"，不是排名字面匹配
-            refused_total += 1
+        if case["expect_no_source"]:
+            # 判据是"没有返回任何来源"，不是排名字面匹配。
+            # 注意：关键词检索对任何问题都会凑出前 K，所以"召回到了内容"
+            # 只说明检索在硬凑，不说明系统答错了——结论要人看，不做门禁。
+            no_source_total += 1
             ok = not ranked
-            refused_ok += 1 if ok else 0
+            no_source_empty += 1 if ok else 0
             recalls.append(0.0)
             rrs.append(0.0)
         else:
@@ -196,27 +206,32 @@ def evaluate(cases, search, top_k: int) -> dict[str, Any]:
                 "question": case["question"],
                 "ranked": ranked,
                 "expected": case["expected_docs"],
-                "must_refuse": case["must_refuse"],
+                "expect_no_source": case["expect_no_source"],
                 "pass": bool(ok),
                 "recall": round(recalls[-1], 4),
                 "rr": round(rrs[-1], 4),
             }
         )
-    # Recall/MRR 只统计"应该答出来"的用例：把拒答用例按 0 计入分母，
-    # 会让指标随拒答用例占比一起漂——评测集一扩充，数字就变，无法跨版本比较。
-    answerable = len(cases) - refused_total
-    n = len(cases) or 1
+    # Recall/MRR 只统计"应该答出来"的用例：把无来源用例按 0 计入分母，
+    # 会让指标随用例占比一起漂——评测集一扩充，数字就变，无法跨版本比较。
+    answerable = len(cases) - no_source_total
+    n = answerable or 1
     return {
         "total": len(cases),
         "answerable": answerable,
-        "refusal_cases": refused_total,
+        "no_source_cases": no_source_total,
         "top_k": top_k,
         "recall_at_k": round(sum(recalls) / answerable, 4) if answerable else 0.0,
         "mrr_at_k": round(sum(rrs) / answerable, 4) if answerable else 0.0,
-        "refusal_accuracy": (
-            round(refused_ok / refused_total, 4) if refused_total else None
+        # 无来源用例里"确实没有召回到任何内容"的比例。仅作汇报，不设门禁。
+        "no_source_free_rate": (
+            round(no_source_empty / no_source_total, 4) if no_source_total else None
         ),
-        "pass_rate": round(sum(1 for c in per_case if c["pass"]) / n, 4),
+        # 通过率只统计可答用例：无来源用例不是"该答出来"的，混进分子会
+        # 出现 133% 这种数字（分母已排除它们）。
+        "pass_rate": round(
+            sum(1 for c in per_case if c["pass"] and not c["expect_no_source"]) / n, 4
+        ),
         "cases": per_case,
     }
 
@@ -270,7 +285,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--top-k", type=int, default=DEFAULT_TOP_K)
     ap.add_argument("--min-recall", type=float, default=None)
     ap.add_argument("--min-mrr", type=float, default=None)
-    ap.add_argument("--min-refusal", type=float, default=None)
+    # 不提供 --min-refusal：不设拒答门禁（ADR-009）。
+    # 阈值式门禁会逼团队去调阈值，而不是去补语料；无来源时明说找不到
+    # 这件事写在回答路径里，用测试保证，不靠评测数字兜。
     ap.add_argument("--json", help="把结果写入该文件")
     args = ap.parse_args(argv)
 
@@ -306,21 +323,20 @@ def main(argv: list[str] | None = None) -> int:
             json.dump(result, fh, ensure_ascii=False, indent=2)
 
     print(
-        "Recall@%d=%.3f  MRR@%d=%.3f  拒答准确率=%s  通过率=%.1f%%  (%d 例)"
+        "Recall@%d=%.3f  MRR@%d=%.3f  通过率=%.1f%%  (可答 %d 例 / 共 %d 例)"
         % (
             args.top_k,
             result["recall_at_k"],
             args.top_k,
             result["mrr_at_k"],
-            "n/a"
-            if result["refusal_accuracy"] is None
-            else "%.3f" % result["refusal_accuracy"],
             result["pass_rate"] * 100,
+            result["answerable"],
             result["total"],
         )
     )
+    # 无来源用例不进"未通过"清单：它们只汇报零召回率，不属于达标判定。
     failed = [
-        c for c in result["cases"] if not c["pass"]
+        c for c in result["cases"] if not c["pass"] and not c["expect_no_source"]
     ]
     if failed:
         print("未通过用例：")
@@ -332,14 +348,17 @@ def main(argv: list[str] | None = None) -> int:
         gate.append("Recall %.3f < %.3f" % (result["recall_at_k"], args.min_recall))
     if args.min_mrr is not None and result["mrr_at_k"] < args.min_mrr:
         gate.append("MRR %.3f < %.3f" % (result["mrr_at_k"], args.min_mrr))
-    if (
-        args.min_refusal is not None
-        and result["refusal_accuracy"] is not None
-        and result["refusal_accuracy"] < args.min_refusal
-    ):
-        gate.append(
-            "拒答准确率 %.3f < %.3f"
-            % (result["refusal_accuracy"], args.min_refusal)
+    # 无来源用例只汇报、不门禁（ADR-009）：
+    if result["no_source_cases"]:
+        print(
+            "无来源用例 %d 例，其中 %d 例未召回到任何内容（仅汇报，不设门禁）"
+            % (
+                result["no_source_cases"],
+                round(
+                    (result["no_source_free_rate"] or 0.0)
+                    * result["no_source_cases"]
+                ),
+            )
         )
     if gate:
         print("未达标：" + "；".join(gate), file=sys.stderr)

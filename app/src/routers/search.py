@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from answer_policy import NO_SOURCE_ANSWER, NO_SOURCE_FLAG
 from config import LLM_MODEL
 
 # 直接从 services 层 import，避免 schemas.__getattr__ → api_server 的循环
@@ -101,6 +102,17 @@ async def question_answer(request: QARequest):
         request.query = sanitize_prompt_input(request.query)
         hits = await asyncio.to_thread(hybrid_search, request.query, request.top_k)
         sources_data = build_sources(hits)
+        # 无来源就走固定答复：问答接口同样不能无据生成（ADR-009）。
+        # 放在这里而不是靠 prompt 里写"没有依据请说不知道"——那只是请求模型配合。
+        if not sources_data:
+            return SearchResponse(
+                answer=NO_SOURCE_ANSWER,
+                sources=[],
+                query=request.query,
+                mode="no_source",
+                metadata={"mode": "no_source", "answer_status": NO_SOURCE_FLAG},
+                timestamp=datetime.now().isoformat()
+            )
         prompt = _build_qa_prompt(request.query, sources_data)
         result = await asyncio.to_thread(
             ollama_generate, model=LLM_MODEL, prompt=prompt,
@@ -140,6 +152,19 @@ async def qa_stream(request: QARequest):
             except Exception:  # noqa: S110
                 pass
 
+            # 无来源：发出固定答复后结束，不启动生成（ADR-009）。
+            if not sources_data:
+                yield f"event: token\ndata: {NO_SOURCE_ANSWER}\n\n"
+                yield (
+                    "event: done\ndata: "
+                    + json.dumps(
+                        {"sources_count": 0, "answer_status": NO_SOURCE_FLAG},
+                        ensure_ascii=False,
+                    )
+                    + "\n\n"
+                )
+                return
+
             # 构建 prompt + LLM 生成
             prompt = _build_qa_prompt(request.query, sources_data)
             import sys, time as _time
@@ -169,7 +194,8 @@ async def qa_stream(request: QARequest):
                 yield f"event: error\ndata: 生成失败: {str(e)}\n\n"
                 return
 
-            metadata = {"sources_count": len(sources_data), "answer_length": len(full_answer) if full_answer else 0}
+            metadata = {"sources_count": len(sources_data), "answer_length": len(full_answer) if full_answer else 0,
+                        "answer_status": "answered"}
             yield f"event: done\ndata: {json.dumps(metadata, ensure_ascii=False)}\n\n"
 
         except Exception as e:

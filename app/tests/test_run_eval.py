@@ -32,7 +32,7 @@ def cases_ok(tmp_path):
         {"id": "c1", "question": "入职要办什么", "expected_docs": ["doc-onboarding"]},
         {"id": "c2", "question": "差旅住宿怎么报销", "expected_docs": ["doc-expense"]},
         {"id": "c3", "question": "年假提前几天", "expected_docs": ["doc-leave"]},
-        {"id": "c4", "question": "食堂几点开饭", "must_refuse": True},
+        {"id": "c4", "question": "食堂几点开饭", "expect_no_source": True},
     ]
     p = tmp_path / "cases.json"
     p.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8", newline="\n")
@@ -54,10 +54,10 @@ def test_local_mode_reports_real_metrics(corpus_dir, cases_ok, tmp_path):
     # 三条事实型都应命中；无依据那条不该命中任何文档
     assert res["recall_at_k"] == 1.0
     assert res["mrr_at_k"] == 1.0
-    assert res["refusal_accuracy"] == 1.0
-    # Recall/MRR 的分母只算"应能答出"的用例，拒答用例走单独指标
+    assert res["no_source_free_rate"] == 1.0
+    # Recall/MRR 的分母只算"应能答出"的用例，无来源用例只单独汇报
     assert res["answerable"] == 3
-    assert res["refusal_cases"] == 1
+    assert res["no_source_cases"] == 1
 
 
 def test_recall_counts_partial_hits(corpus_dir, tmp_path):
@@ -96,11 +96,11 @@ def test_gate_fails_when_recall_below_threshold(corpus_dir, tmp_path):
                  "--min-recall", "0.5"]) == 1
 
 
-def test_refusal_case_fails_when_irrelevant_docs_returned(corpus_dir, tmp_path):
+def test_no_source_case_reports_when_irrelevant_docs_returned(corpus_dir, tmp_path):
     """库里没有答案却返回了文档，属于编造风险，必须判失败。"""
     cases = tmp_path / "c.json"
     cases.write_text(
-        json.dumps([{"id": "r", "question": "入职", "must_refuse": True}],
+        json.dumps([{"id": "r", "question": "入职", "expect_no_source": True}],
                    ensure_ascii=False),
         encoding="utf-8",
         newline="\n",
@@ -109,7 +109,7 @@ def test_refusal_case_fails_when_irrelevant_docs_returned(corpus_dir, tmp_path):
     assert _run(["--cases", str(cases), "--corpus", str(corpus_dir),
                  "--json", str(out)]) == 0
     res = json.loads(out.read_text(encoding="utf-8"))
-    assert res["refusal_accuracy"] == 0.0
+    assert res["no_source_free_rate"] == 0.0
     assert res["cases"][0]["pass"] is False
 
 
@@ -193,8 +193,8 @@ def test_http_mode_builds_request(monkeypatch):
     assert seen["auth"] == "Bearer tok"
 
 
-def test_recall_denominator_excludes_refusal_cases(tmp_path):
-    """拒答用例按 0 计入 Recall 分母，会让指标随评测集配比漂移。"""
+def test_recall_denominator_excludes_no_source_cases(tmp_path):
+    """无来源用例按 0 计入 Recall 分母，会让指标随评测集配比漂移。"""
     corpus = tmp_path / "corpus"
     corpus.mkdir()
     (corpus / "doc-a.txt").write_text("报销标准说明", encoding="utf-8", newline="\n")
@@ -204,7 +204,7 @@ def test_recall_denominator_excludes_refusal_cases(tmp_path):
             [
                 {"id": "a", "question": "报销", "expected_docs": ["doc-a"]},
                 *[
-                    {"id": "r%d" % i, "question": "火星%d" % i, "must_refuse": True}
+                    {"id": "r%d" % i, "question": "火星%d" % i, "expect_no_source": True}
                     for i in range(4)
                 ],
             ],
@@ -220,13 +220,13 @@ def test_recall_denominator_excludes_refusal_cases(tmp_path):
     assert res["recall_at_k"] == 1.0
 
 
-def test_all_refusal_cases_yield_zero_not_division_error(tmp_path):
+def test_all_no_source_cases_yield_zero_not_division_error(tmp_path):
     corpus = tmp_path / "corpus"
     corpus.mkdir()
     (corpus / "doc-a.txt").write_text("报销标准说明", encoding="utf-8", newline="\n")
     cases = tmp_path / "c.json"
     cases.write_text(
-        json.dumps([{"id": "r", "question": "火星", "must_refuse": True}],
+        json.dumps([{"id": "r", "question": "火星", "expect_no_source": True}],
                    ensure_ascii=False),
         encoding="utf-8",
         newline="\n",

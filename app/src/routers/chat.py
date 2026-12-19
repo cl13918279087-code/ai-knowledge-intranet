@@ -20,6 +20,7 @@ from schemas import (
 # 直接从 services.retrieval 取，不要经 schemas 转发：
 # schemas 里那几个名字是 `= None` 的占位符，靠调用期懒装载，
 # 静态检查会判定 "None" not callable，运行期也得先有人触发装载才行。
+from answer_policy import NO_SOURCE_ANSWER, NO_SOURCE_FLAG
 from hit_normalizer import normalize_hits
 from services.retrieval import (
     semantic_search, bm25_search, hybrid_search,
@@ -85,6 +86,29 @@ async def chat_session(request: ChatRequest):
                     timestamp=msg.get("timestamp", "")
                 ))
 
+        # 知识库模式却一条来源都没有：明说找不到，不交给模型自由发挥。
+        # 这是产品口径（ADR-009）——不设"拒答"，但绝不无据生成。
+        if request.chat_mode in ("knowledge_only", "with_history") and not context_parts:
+            answer = NO_SOURCE_ANSWER
+            _append_message(request.session_id, "user", request.query)
+            _append_message(request.session_id, "assistant", answer)
+            chat_format = request.format or "markdown"
+            meta = {
+                "chat_mode": request.chat_mode,
+                "history_turns": 0,
+                "knowledge_sources": 0,
+                "answer_status": NO_SOURCE_FLAG,
+            }
+            formatted = OutputFormatter.format_output(answer, chat_format, meta)
+            return ChatResponse(
+                answer=answer, format=chat_format,
+                output=formatted if isinstance(formatted, dict) else {"markdown": answer},
+                session_id=request.session_id,
+                sources=[],
+                history_used=[],
+                metadata=meta,
+            )
+
         if request.chat_mode == "pure_chat":
             prompt = f"你是一个专业的AI助手。请回答用户的问题。\n\n【用户问题】\n{request.query}\n\n要求：1.用中文回答 2.回答简洁"
         elif context_parts:
@@ -108,7 +132,8 @@ async def chat_session(request: ChatRequest):
         meta = {
             "chat_mode": request.chat_mode,
             "history_turns": len(history_used) // 2,
-            "knowledge_sources": len(all_sources)
+            "knowledge_sources": len(all_sources),
+            "answer_status": "answered" if (all_sources or request.chat_mode == "pure_chat") else "ungrounded",
         }
         formatted = OutputFormatter.format_output(answer, chat_format, meta)
 
@@ -186,6 +211,27 @@ def chat_stream(request: ChatRequest):
 
             yield f"event: session_id\ndata: {session_id}\n\n"
 
+            # 知识库模式无来源：直接给出固定答复，不启动生成。
+            # 流式接口也要守同一条口径，否则前端换个入口就能拿到无据回答。
+            if request.chat_mode in ("knowledge_only", "with_history") and not context_parts:
+                _append_message(session_id, "user", request.query)
+                _append_message(session_id, "assistant", NO_SOURCE_ANSWER)
+                yield f"event: token\ndata: {NO_SOURCE_ANSWER}\n\n"
+                yield (
+                    "event: done\ndata: "
+                    + json.dumps(
+                        {
+                            "chat_mode": request.chat_mode,
+                            "sources": [],
+                            "history_turns": 0,
+                            "answer_status": NO_SOURCE_FLAG,
+                        },
+                        ensure_ascii=False,
+                    )
+                    + "\n\n"
+                )
+                return
+
             from schemas import ollama_generate_stream
             full_answer = ""
             stream = ollama_generate_stream(
@@ -204,7 +250,8 @@ def chat_stream(request: ChatRequest):
             metadata = json.dumps({
                 "chat_mode": request.chat_mode,
                 "sources": all_sources if request.chat_mode in ("knowledge_only", "with_history") else [],
-                "history_turns": len([m for m in session.get("messages", []) if m["role"] == "user"])
+                "history_turns": len([m for m in session.get("messages", []) if m["role"] == "user"]),
+                "answer_status": "answered" if (all_sources or request.chat_mode == "pure_chat") else "ungrounded",
             }, ensure_ascii=False)
             yield f"event: done\ndata: {metadata}\n\n"
 
