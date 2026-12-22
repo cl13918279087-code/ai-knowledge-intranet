@@ -1,5 +1,13 @@
 {
   "_schema": "每条豁免必须有 id、package、reason、expires、owner 五个字段；缺一个 check_audit.py 直接失败，避免出现无人负责的永久豁免。expires 最长 180 天，到期后门禁自动转红。",
   "_howto": "仅在确认无法升级时登记（上游已停止维护、修复版本与现有栈不兼容且已评估风险可接受）。登记后须同步在 docs/00-治理/依赖漏洞处置记录.md 写明评估结论。",
-  "allow": []
+  "allow": [
+    {
+      "id": "CVE-2026-137940",
+      "package": "pillow",
+      "reason": "上游尚无修复版本（advisory patched_versions 为空，影响 <=13.0.0），无法通过升级消除。触发需同时满足：mode I 的 TIFF 输入 + ImageMath 除法或取模 + 操作数为 -1。本项目未使用 ImageMath（源码 grep 0 命中），pillow 仅用于内置图片/信息图的绘制与读写，不解析外部上传的 TIFF，实际不可达。到期前跟踪 13.0.x 修复版本。",
+      "expires": "2027-03-22",
+      "owner": "陈黎"
+    }
+  ]
 }
