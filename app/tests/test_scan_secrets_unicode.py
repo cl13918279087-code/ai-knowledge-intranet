@@ -90,3 +90,54 @@ def test_chinese_history_with_secret_is_still_reported(tmp_path):
     )
     assert result.returncode == 1
     assert "generic_secret" in result.stdout
+
+
+def test_chinese_path_hit_can_be_allowlisted(tmp_path):
+    """真 bug #54：历史命中记录里的路径必须是真路径，否则豁免清单永远匹配不上。
+
+    git 默认把非 ASCII 路径写成 `"a/\346\225..."` 形式。旧实现直接
+    `line.split(" b/")[-1]`，整行 diff 头就是"路径"，于是 `.secrets-allowlist`
+    里写什么都对不上，遇到误报只剩"改写历史"一条路。
+    """
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    (repo / "配置.md").write_text(
+        "# 配置\n\n数据库口令：password = \"s3cr3t-值-9\"\n", encoding="utf-8"
+    )
+    (repo / ".secrets-allowlist").write_text(
+        "配置.md:generic_secret  # 测试仓库里的假口令字面量\n", encoding="utf-8"
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "提交含中文文件名与假口令的配置")
+
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(repo), "--history"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+        timeout=120,
+    )
+    assert result.returncode == 0, f"stdout={result.stdout}\nstderr={result.stderr}"
+    assert "未发现未豁免" in result.stdout
+
+
+def test_diff_path_parsing_handles_quoted_and_utf8(tmp_path):
+    """解析函数本身：带引号的八进制路径要还原成 UTF-8 文本，且只取 b 侧。"""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("scan_secrets_mod", str(SCRIPT))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    # 用 raw 字符串：这里要的就是字面上的反斜杠八进制序列，不能让 Python 先解一次
+    quoted = (
+        r'diff --git "a/docs/\346\226\207.md" "b/docs/\346\226\207.md"'
+    )
+    assert mod.parse_diff_path(quoted) == "docs/文.md"
+    assert mod.parse_diff_path("diff --git a/app/x.py b/app/x.py") == "app/x.py"

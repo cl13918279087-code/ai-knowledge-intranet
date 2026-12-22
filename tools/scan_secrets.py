@@ -124,6 +124,54 @@ def tree_scan(entries, repo: Path | None = None, allowlist: Path | None = None) 
     return hits
 
 
+_OCTAL = re.compile(r"\\([0-7]{1,3})")
+_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+
+
+def _unquote_git_path(text: str) -> str:
+    """解开 git 的 C 风格引号转义（\\346\\225\\264 之类）。
+
+    关键点：git 的八进制转义是**字节**，不是码点。逐字节 chr() 得到的是
+    latin-1 乱码（`æ\x95´æ\x94¹`），必须先拼成 bytes 再按 UTF-8 解码。
+    即便加了 quotePath=false，含制表符/引号/换行的路径仍会被加引号。
+    """
+    out = bytearray()
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if ch == "\\" and i + 1 < len(text):
+            m = _OCTAL.match(text, i)
+            if m:
+                out.append(int(m.group(1), 8) & 0xFF)
+                i = m.end()
+                continue
+            nxt = text[i + 1]
+            out.append(_ESCAPES.get(nxt, ord(nxt)))
+            i += 2
+            continue
+        out.extend(ch.encode("utf-8"))
+        i += 1
+    return out.decode("utf-8", errors="replace")
+
+
+def parse_diff_path(line: str) -> str:
+    """从 `diff --git a/x b/x` 抽出 b 侧路径。
+
+    看起来只是切字符串，但这里曾经把整行当成路径：中文文件名会被 git 加引号，
+    `split(" b/")` 切不出来，于是命中记录里的 path 是整行 diff 头，
+    豁免清单写什么都匹配不上，只剩"改写历史"一条路。
+    """
+    rest = line[len("diff --git "):].rstrip()
+    if rest.startswith('"'):
+        quoted = re.findall(r'"((?:[^"\\]|\\.)*)"', rest)
+        cand = _unquote_git_path(quoted[-1]) if quoted else rest
+    else:
+        cand = rest.split(" b/")[-1]
+    if cand.startswith(("a/", "b/")):
+        cand = cand[2:]
+    return cand
+
+
 def history_scan(entries, repo: Path | None = None, allowlist: Path | None = None) -> list:
     """逐提交扫新增行。只看 `+` 行，避免同一行被反复计入。"""
     repo = repo or REPO
@@ -132,7 +180,10 @@ def history_scan(entries, repo: Path | None = None, allowlist: Path | None = Non
     # 历史里只要有一行中文就会 UnicodeDecodeError，工具直接崩在解码阶段——
     # 而崩在解码阶段和"扫出命中"长得不一样，很容易被当成工具坏了而不是代码有 bug。
     log = subprocess.run(
-        ["git", "-C", str(repo), "log", "-p", "--no-color", "--all", "--format=commit %H"],
+        # core.quotePath=false：默认 git 会把非 ASCII 路径转成 "\346\225..." 形式，
+        # 那样解析出来的 path 是一整行 diff 头，豁免清单永远匹配不上（2026-12-22 实际踩到）。
+        ["git", "-C", str(repo), "-c", "core.quotePath=false",
+         "log", "-p", "--no-color", "--all", "--format=commit %H"],
         capture_output=True, text=True, check=True,
         encoding="utf-8", errors="replace",
     ).stdout
@@ -147,7 +198,7 @@ def history_scan(entries, repo: Path | None = None, allowlist: Path | None = Non
             commit = line.split()[1][:12]
             continue
         if line.startswith("diff --git "):
-            path = line.split(" b/")[-1]
+            path = parse_diff_path(line)
             skipping = path == allowlist.name  # 豁免清单自身不参与历史扫描
             continue
         if not line.startswith("+") or line.startswith("+++"):
